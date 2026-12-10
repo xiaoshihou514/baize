@@ -30,7 +30,25 @@ library
   hs-source-dirs: src
   exposed-modules:
       Baize.Adapter
+      Baize.Api.AnthropicMessages
+      Baize.Api.AzureOpenAIResponses
+      Baize.Api.BedrockConverseStream
+      Baize.Api.CloudflareWorkersAISystemOne
+      Baize.Api.GoogleGenerativeAI
+      Baize.Api.GoogleInteractions
+      Baize.Api.GoogleVertex
+      Baize.Api.LlamaCppClassify
+      Baize.Api.MistralConversations
+      Baize.Api.OpenAICodexResponses
+      Baize.Api.OpenAICompletions
+      Baize.Api.OpenAIDecisions
+      Baize.Api.OpenAIResponses
+      Baize.Api.OpenRouterChatImages
+      Baize.Api.OpenRouterImages
+      Baize.Api.PiDecision
+      Baize.Api.PiImage
       Baize.Api.PiMessages
+      Baize.Api.TypesafeSystemOne
       Baize.Auth
       Baize.Auth.Types
       Baize.ErrorBody
@@ -39,6 +57,16 @@ library
       Baize.Http.Status
       Baize.LazyStream
       Baize.Models
+      Baize.OAuth.Anthropic
+      Baize.OAuth.GithubCopilot
+      Baize.OAuth.GoogleAiUltra
+      Baize.OAuth.KimiCoding
+      Baize.OAuth.Meta
+      Baize.OAuth.OpenAIChatGPT
+      Baize.OAuth.OpenAICodex
+      Baize.OAuth.OpenRouter
+      Baize.OAuth.Radius
+      Baize.OAuth.XAI
       Baize.Provider
       Baize.ProviderEnv
       Baize.ProviderRetry
@@ -50,8 +78,17 @@ library
     , baize-core
     , aeson >=2.2
     , async >=2.2
+    , base64-bytestring
     , bytestring
     , case-insensitive
+    , crypton
+    , file-embed
+    , memory
+    , network
+    , network-uri
+    , process
+    , websockets
+    , wuss
     , containers
     , directory
     , filepath
@@ -71,9 +108,19 @@ test-suite baize-ai-test
   hs-source-dirs: test
   main-is: Main.hs
   other-modules:
+      Baize.Test.AnthropicTests
       Baize.Test.AuthTests
+      Baize.Test.BedrockTests
       Baize.Test.FauxTests
+      Baize.Test.GoogleTests
+      Baize.Test.ImagesClassifiersTests
+      Baize.Test.MistralTests
+      Baize.Test.OAuthTests
+      Baize.Test.OpenAICodexTests
+      Baize.Test.OpenAICompletionsTests
+      Baize.Test.OpenAIResponsesTests
       Baize.Test.PiMessagesTests
+      Baize.Test.ProvidersTests
       Baize.Test.Support
   build-depends:
       base

@@ -4,5 +4,5 @@ packages:
 
 index-state: 2026-12-09T21:42:38Z
 
-package *
-  tests: True
+-- 只为本项目的包构建测试；写在 package * 下会连依赖的测试一起构建。
+tests: True
