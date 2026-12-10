@@ -52,6 +52,7 @@ module Baize.Options
   , GoogleInteractionsExtra (..)
   , MistralToolChoice (..)
   , MistralReasoningEffort (..)
+  , MistralPromptMode (..)
   , MistralExtra (..)
   , BedrockThinkingDisplay (..)
   , BedrockExtra (..)
@@ -324,8 +325,8 @@ data ResponsesToolChoice
 data ReasoningSummary = SummaryAuto | SummaryDetailed | SummaryConcise
   deriving (Eq, Ord, Show, Enum, Bounded)
 
--- | 服务层级。
-data ServiceTier = TierAuto | TierDefault | TierFlex | TierPriority
+-- | 服务层级。TierScale 与 TierFast 加在末尾，保持已有构造子的枚举顺序。
+data ServiceTier = TierAuto | TierDefault | TierFlex | TierPriority | TierScale | TierFast
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | OpenAI Responses 的专属选项。
@@ -427,14 +428,13 @@ data GoogleInteractionsExtra = GoogleInteractionsExtra
 data MistralToolChoice = MistralAuto | MistralNone | MistralAny | MistralRequired | MistralFunction !Text
   deriving (Eq, Ord, Show)
 
--- | Mistral 的推理努力等级。
+-- | Mistral 的推理努力等级，即线格式的 none、low、medium、high、max。
 data MistralReasoningEffort
   = MistralEffortNone
-  | MistralEffortMinimal
   | MistralEffortLow
   | MistralEffortMedium
   | MistralEffortHigh
-  | MistralEffortXhigh
+  | MistralEffortMax
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Mistral Conversations 的专属选项。

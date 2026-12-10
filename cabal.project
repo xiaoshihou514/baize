@@ -6,3 +6,6 @@ index-state: 2026-12-09T21:42:38Z
 
 -- 只为本项目的包构建测试；写在 package * 下会连依赖的测试一起构建。
 tests: True
+
+-- crypton 2.x 改了摘要的字节数组实例（来自 ram）并弃用 PKCS15.sign；两个编译器统一用 1.0 系列。
+constraints: crypton ==1.0.*

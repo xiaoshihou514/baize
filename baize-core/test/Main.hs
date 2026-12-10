@@ -7,6 +7,7 @@ import qualified Baize.Test.ConstrainedSamplingTests
 import qualified Baize.Test.CostTests
 import qualified Baize.Test.EstimateTests
 import qualified Baize.Test.EventStreamTests
+import qualified Baize.Test.HashTests
 import qualified Baize.Test.HeadersTests
 import qualified Baize.Test.IdentityTests
 import qualified Baize.Test.JsonParseTests
@@ -31,6 +32,7 @@ main =
         , Baize.Test.CostTests.tests
         , Baize.Test.EstimateTests.tests
         , Baize.Test.EventStreamTests.tests
+        , Baize.Test.HashTests.tests
         , Baize.Test.HeadersTests.tests
         , Baize.Test.IdentityTests.tests
         , Baize.Test.JsonParseTests.tests
