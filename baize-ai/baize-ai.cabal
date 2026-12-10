@@ -191,6 +191,7 @@ library
     , process
     , websockets
     , wuss
+    , zstd
     , containers
     , directory
     , filepath
@@ -256,4 +257,5 @@ test-suite baize-ai-test
     , tasty-hunit
     , text
     , unix
+    , zstd
   ghc-options: -threaded -rtsopts "-with-rtsopts=-N4"

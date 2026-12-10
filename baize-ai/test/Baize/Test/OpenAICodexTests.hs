@@ -20,6 +20,7 @@ import Baize.Test.OpenAIResponsesTests (assistantFrom, at, atKey, codexModelWith
 import Baize.Test.Support
 import Baize.Time (nowMillis)
 import Baize.Types
+import qualified Codec.Compression.Zstd as Z
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.STM
 import Control.Monad (forM_, when)
@@ -85,6 +86,7 @@ textOf message = case [txText block | AText block <- amContent message] of
 
 -- 一个可编程的假传输：每次请求交给『respond』，它给出状态、响应头与响应体的块。
 -- 响应体的块读完之后，『hang』为 True 时读取阻塞到取消信号触发（模拟一直开着的响应体）。
+-- 记录请求体时，带 Content-Encoding: zstd 的请求先解压，所以断言看到的总是原始 JSON。
 data FakeHttp = FakeHttp
   { httpRequests :: IORef [RecordedRequest]
   , httpFetch :: Fetch
@@ -93,28 +95,43 @@ data FakeHttp = FakeHttp
 fakeHttp :: (Int -> HttpRequest -> IO (Int, [(Text, Text)], [B.ByteString], Bool)) -> IO FakeHttp
 fakeHttp respond = do
   recorded <- newIORef []
-  let fetch = Fetch $ \request -> do
-        index <- length <$> readIORef recorded
-        modifyIORef' recorded (++ [RecordedRequest (requestMethod request) (requestUrl request) (requestHeaders request) (fromMaybe A.Null (A.decodeStrict (requestBody request)))])
-        (status, headers, chunks, hang) <- respond (index + 1) request
-        remaining <- newIORef chunks
-        pure
-          HttpResponse
-            { responseStatusCode = status
-            , responseStatusText = ""
-            , responseHeaderList = headers
-            , responseReadChunk = do
-                next <- atomicModifyIORef' remaining $ \case
-                  [] -> ([], Nothing)
-                  (chunk : rest) -> (rest, Just chunk)
-                case next of
-                  Just chunk -> pure chunk
-                  Nothing
-                    | hang -> waitAborted (requestSignal request) >> pure B.empty
-                    | otherwise -> pure B.empty
-            , responseClose = pure ()
-            }
-  pure (FakeHttp recorded fetch)
+  pure (FakeHttp recorded (recordAndRespond recorded respond))
+
+-- 记下一次请求，再把它交给『respond』并按给出的块回放响应体。
+-- 记录请求体时，带 Content-Encoding: zstd 的请求先解压，所以断言看到的总是原始 JSON。
+recordAndRespond :: IORef [RecordedRequest] -> (Int -> HttpRequest -> IO (Int, [(Text, Text)], [B.ByteString], Bool)) -> Fetch
+recordAndRespond recorded respond = Fetch $ \request -> do
+  let raw = requestBody request
+      bodyBytes
+        | lookup "content-encoding" [(T.toLower name, value) | (name, value) <- requestHeaders request] == Just "zstd" =
+            case Z.decompress raw of
+              Z.Decompress plain -> plain
+              Z.Error message -> error ("测试里的假传输无法解压 zstd 请求体: " ++ message)
+              Z.Skip -> error "测试里的假传输收到空的 zstd 请求体"
+        | otherwise = raw
+  index <- length <$> readIORef recorded
+  modifyIORef' recorded (++ [RecordedRequest (requestMethod request) (requestUrl request) (requestHeaders request) (fromMaybe A.Null (A.decodeStrict bodyBytes))])
+  (status, headers, chunks, hang) <- respond (index + 1) request
+  remaining <- newIORef chunks
+  pure
+    HttpResponse
+      { responseStatusCode = status
+      , responseStatusText = ""
+      , responseHeaderList = headers
+      , responseReadChunk = do
+          next <- atomicModifyIORef' remaining nextChunk
+          case next of
+            Just chunk -> pure chunk
+            Nothing
+              | hang -> waitAborted (requestSignal request) >> pure B.empty
+              | otherwise -> pure B.empty
+      , responseClose = pure ()
+      }
+
+-- 取出下一块响应体；没有剩余的块时为 Nothing。
+nextChunk :: [B.ByteString] -> ([B.ByteString], Maybe B.ByteString)
+nextChunk [] = ([], Nothing)
+nextChunk (chunk : rest) = (rest, Just chunk)
 
 -- 每次都回答同样的 SSE。
 sseHttp :: B.ByteString -> IO FakeHttp
@@ -229,7 +246,15 @@ sseTests :: TestTree
 sseTests =
   testGroup
     "SSE"
-    [ testCase "流式 SSE 回复并转发原始的提供商事件" $ do
+    [ testCase "SSE 请求体用 zstd 压缩，并声明 Content-Encoding: zstd" $ do
+        http <- sseHttp helloSse
+        sleeps <- newIORef []
+        result <- runCodex (testHooks noWebSocket sleeps) gpt51Codex sayHello (codexOptions (httpFetch http) tokenAccTest)
+        textOf result @?= Just "Hello"
+        [request] <- readIORef (httpRequests http)
+        lookup "content-encoding" (map (\(name, value) -> (T.toLower name, value)) (recordedHeaders request)) @?= Just "zstd"
+        atKey "model" (recordedBody request) @?= Just (A.String "gpt-5.1-codex")
+    , testCase "流式 SSE 回复并转发原始的提供商事件" $ do
         http <- sseHttp helloSse
         sleeps <- newIORef []
         events <- newIORef []

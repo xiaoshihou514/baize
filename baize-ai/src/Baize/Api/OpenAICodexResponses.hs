@@ -6,8 +6,8 @@
 -- 下一次请求在输入以上一次请求加回复为前缀时只发增量与 previous_response_id；WebSocket 在
 -- 回复开始之前失败时回退到 SSE，此后这个会话一直用 SSE。SSE 请求有自己的重试规则。
 --
--- 与上游的差异：上游在 Node 上用 zstd 压缩 SSE 请求体（Content-Encoding: zstd），这里没有 zstd
--- 的依赖，与上游在浏览器里一样发送未压缩的 JSON；WebSocket 不经过 HTTP 代理。
+-- SSE 的请求体与上游在 Node 上一样用 zstd 压缩（等级 3，Content-Encoding: zstd）：后端会解压。
+-- WebSocket 发送未压缩的 JSON 帧，与官方 Codex 客户端相同；它不经过 HTTP 代理。
 module Baize.Api.OpenAICodexResponses
   ( openAICodexResponsesApi
   , streamOpenAICodexResponses
@@ -69,6 +69,7 @@ import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Base64 as Base64
 import qualified Data.ByteString.Lazy as BL
+import qualified Codec.Compression.Zstd as Z
 import Data.Bits (shiftR, (.&.), (.|.))
 import Data.IORef
 import qualified Data.Map.Strict as Map
@@ -117,6 +118,10 @@ jwtClaimPath = "https://api.openai.com/auth"
 
 defaultMaxRetries :: Int
 defaultMaxRetries = 0
+
+-- SSE 请求体的 zstd 压缩等级，与上游的 REQUEST_COMPRESSION_ZSTD_LEVEL 相同。
+requestCompressionZstdLevel :: Int
+requestCompressionZstdLevel = 3
 
 baseDelayMs :: Int
 baseDelayMs = 1000
@@ -636,7 +641,11 @@ streamOpenAICodexResponsesWith hooks model context options =
             , ("x-client-request-id", Just websocketRequestId)
             , ("session-id", Just websocketRequestId)
             ]
+        -- 诊断里的 requestBytes 记原始 JSON 的长度，与上游一致；压缩只改变发出去的请求体。
         bodyBytes = BL.toStrict (A.encode body)
+        -- 压缩一次，每次重试用同一份字节。
+        compressedBody = Z.compress requestCompressionZstdLevel bodyBytes
+        sseRequestHeaders = ("content-encoding", "zstd") : sseHeaders
     httpTimeoutMs <- normalizeTimeoutMs (prTimeoutMs base)
     websocketConnectTimeoutMs <- normalizeTimeoutMs (streamWebsocketConnectTimeoutMs options)
     let transport = fromMaybe TransportAuto (streamTransport options)
@@ -817,8 +826,8 @@ streamOpenAICodexResponsesWith hooks model context options =
           HttpRequest
             { requestMethod = "POST"
             , requestUrl = resolveCodexUrl (modelBaseUrlOf model)
-            , requestHeaders = sseHeaders
-            , requestBody = bodyBytes
+            , requestHeaders = sseRequestHeaders
+            , requestBody = compressedBody
             , requestSignal = requestSignal
             }
 
