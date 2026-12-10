@@ -34,6 +34,7 @@ module Baize.EventStream
   , OpenStep (..)
   , StreamOutcome (..)
   , awaitStart
+  , awaitStartWith
   , awaitNext
   , streamResult
   , drainEvents
@@ -198,6 +199,15 @@ awaitStart (EventStream impl) =
   atomically (readTQueue (esQueue impl)) >>= \case
     EvStart _ -> pure (StreamStarted (EventStream impl))
     EvError _ message -> pure (SetupFailed message)
+    other -> protocolViolation "before start" other
+
+-- | 同『awaitStart』，并给出 start 事件带的消息快照（或准备阶段失败的最终消息）。
+-- 转发一个流时需要这个快照。
+awaitStartWith :: EventStream 'Pending -> IO (Either AssistantMessage (AssistantMessage, EventStream 'Open))
+awaitStartWith (EventStream impl) =
+  atomically (readTQueue (esQueue impl)) >>= \case
+    EvStart message -> pure (Right (message, EventStream impl))
+    EvError _ message -> pure (Left message)
     other -> protocolViolation "before start" other
 
 -- | 等待下一个更新或结束事件。

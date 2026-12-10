@@ -10,17 +10,20 @@ module Baize.Identity
   , mergeClientIdentity
   , getClientVersion
   , formatUserAgent
+  , nodePlatform
+  , nodeArch
   , ClientIdentityTarget (..)
   , getAttributionHeaders
   , getOpenCodeSessionHeaders
   , getIdentityHeaders
   ) where
 
-import Data.Char (toUpper)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.Info (arch, compilerVersion, os)
+import Data.Version (showVersion)
+import System.Info (arch, fullCompilerVersion, os)
 
 -- | User-Agent 的形式。
 data UserAgentMode = UADetailed | UAShort | UACustom Text
@@ -88,11 +91,26 @@ formatUserAgent :: Maybe ClientIdentity -> Text
 formatUserAgent identity = case fromMaybe UADetailed (identity >>= identityUserAgent) of
   UACustom value -> value
   UAShort -> "pi"
-  UADetailed -> "pi/" <> getClientVersion identity <> " (" <> T.pack os <> "; ghc/" <> T.pack (showVersion compilerVersion) <> "; " <> T.pack arch <> ")"
-  where
-    showVersion v =
-      let full = show v
-       in takeWhile (/= ' ') full
+  UADetailed -> "pi/" <> getClientVersion identity <> " (" <> nodePlatform <> "; ghc/" <> T.pack (showVersion fullCompilerVersion) <> "; " <> nodeArch <> ")"
+
+-- | 操作系统名，按 Node 的 process.platform 拼写。提供商按这个统计客户端，所以与上游保持一致。
+nodePlatform :: Text
+nodePlatform = case os of
+  "mingw32" -> "win32"
+  "darwin" -> "darwin"
+  "linux" -> "linux"
+  "freebsd" -> "freebsd"
+  "openbsd" -> "openbsd"
+  other -> T.pack other
+
+-- | 处理器架构名，按 Node 的 process.arch 拼写。
+nodeArch :: Text
+nodeArch = case arch of
+  "x86_64" -> "x64"
+  "aarch64" -> "arm64"
+  "i386" -> "ia32"
+  "arm" -> "arm"
+  other -> T.pack other
 
 -- | 一个请求去的提供商与端点。
 data ClientIdentityTarget = ClientIdentityTarget
@@ -109,11 +127,35 @@ opencodeHost = "opencode.ai"
 isOpenRouter :: ClientIdentityTarget -> Bool
 isOpenRouter target = targetProvider target == "openrouter" || T.isInfixOf "openrouter.ai" (targetBaseUrl target)
 
+-- 网址的主机名是否正是给定的主机，对应上游的 new URL(baseUrl).hostname === expectedHost。
+-- 不是带协议的绝对网址时为 False（上游 new URL 抛错时同样返回 false）。
 matchesHost :: Text -> Text -> Bool
-matchesHost baseUrl expectedHost =
-  let afterScheme = snd (T.breakOnEnd "://" baseUrl)
-      host = T.takeWhile (\c -> c /= '/' && c /= '?' && c /= '#' && c /= ':') afterScheme
-   in host == expectedHost
+matchesHost baseUrl expectedHost = urlHostname baseUrl == Just expectedHost
+
+-- 绝对网址的主机名，按 WHATWG URL 的规则取：去掉用户信息与端口，转成小写。
+-- 只覆盖判断主机所需的部分，不做百分号解码与国际化域名转换。
+urlHostname :: Text -> Maybe Text
+urlHostname raw = do
+  let url = T.filter (`notElem` ['\t', '\n', '\r']) (T.dropAround (<= ' ') raw)
+  (scheme, rest) <- splitScheme url
+  let special = T.toLower scheme `elem` ["http", "https", "ws", "wss", "ftp", "file"]
+  -- 特殊协议之后的斜杠（含反斜杠）个数不限；其余协议只有以 // 开头时才有主机。
+  authorityAndPath <-
+    if special then Just (T.dropWhile (`elem` ['/', '\\']) rest) else T.stripPrefix "//" rest
+  let authority = T.takeWhile (\c -> c `notElem` ['/', '?', '#'] && not (special && c == '\\')) authorityAndPath
+      hostAndPort = snd (T.breakOnEnd "@" authority)
+      host
+        | "[" `T.isPrefixOf` hostAndPort = T.takeWhile (/= ']') hostAndPort <> "]"
+        | otherwise = T.takeWhile (/= ':') hostAndPort
+  Just (T.toLower host)
+  where
+    splitScheme url = case T.uncons url of
+      Just (first, _)
+        | isAsciiLetter first ->
+            let (scheme, rest) = T.span (\c -> isAsciiLetter c || isDigit c || c `elem` ['+', '-', '.']) url
+             in (scheme,) <$> T.stripPrefix ":" rest
+      _ -> Nothing
+    isAsciiLetter c = isAsciiUpper c || isAsciiLower c
 
 isNvidiaNim :: ClientIdentityTarget -> Bool
 isNvidiaNim target = targetProvider target == "nvidia" || matchesHost (targetBaseUrl target) nvidiaNimHost
@@ -145,16 +187,16 @@ openrouterHeaders attribution =
       Just categories | not (null categories) -> [("X-OpenRouter-Categories", T.intercalate "," categories)]
       _ -> []
 
+-- 首字母大写，对应 name.charAt(0).toUpperCase() + name.slice(1)：
+-- 大写可能不止一个字符，例如 ß 变成 SS。
 capitalize :: Text -> Text
-capitalize name = case T.uncons name of
-  Nothing -> ""
-  Just (first, rest) -> T.singleton (toUpper first) <> rest
+capitalize name = T.toUpper (T.take 1 name) <> T.drop 1 name
 
 -- | OpenCode 按会话路由的请求头，发给 OpenCode（包括指向它的自定义提供商）。
--- 没有会话或目标不是 OpenCode 时为 Nothing。
+-- 没有会话（含空的会话 id）或目标不是 OpenCode 时为 Nothing。
 getOpenCodeSessionHeaders :: ClientIdentityTarget -> Maybe Text -> Maybe [(Text, Text)]
 getOpenCodeSessionHeaders target sessionId
-  | Just sessionId' <- sessionId, isOpenCode target = Just [("x-opencode-session", sessionId')]
+  | Just sessionId' <- sessionId, not (T.null sessionId'), isOpenCode target = Just [("x-opencode-session", sessionId')]
   | otherwise = Nothing
 
 -- | 身份给请求加的默认请求头：User-Agent 与提供商归属。

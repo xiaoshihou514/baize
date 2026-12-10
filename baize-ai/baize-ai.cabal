@@ -1,0 +1,89 @@
+cabal-version: 2.4
+name: baize-ai
+version: 0.1.0.0
+synopsis: 白泽（baize）的网络层：提供商、认证、模型集合与各 API 适配器
+description: pi-ai 的 Haskell 迁移的网络层。包含 HTTP 传输、SSE 解码、认证解析与凭据存储、提供商与模型集合、各聊天/图像/分类 API 的适配器，以及内置提供商与模型目录。
+license: MIT
+license-file: LICENSE
+author: baize contributors
+build-type: Simple
+extra-source-files: data/models.json
+
+common shared
+  default-language: GHC2021
+  default-extensions:
+      BangPatterns
+    , BlockArguments
+    , DeriveGeneric
+    , LambdaCase
+    , MultiWayIf
+    , NumericUnderscores
+    , OverloadedStrings
+    , RecordWildCards
+    , ScopedTypeVariables
+    , TupleSections
+    , TypeApplications
+  ghc-options: -Wall -Wcompat -Wno-incomplete-uni-patterns
+
+library
+  import: shared
+  hs-source-dirs: src
+  exposed-modules:
+      Baize.Adapter
+      Baize.Api.PiMessages
+      Baize.Auth
+      Baize.Auth.Types
+      Baize.ErrorBody
+      Baize.Faux
+      Baize.Http
+      Baize.Http.Status
+      Baize.LazyStream
+      Baize.Models
+      Baize.Provider
+      Baize.ProviderEnv
+      Baize.ProviderRetry
+      Baize.RequestTelemetry
+      Baize.Results
+      Baize.Sse
+  build-depends:
+      base >=4.20 && <5
+    , baize-core
+    , aeson >=2.2
+    , async >=2.2
+    , bytestring
+    , case-insensitive
+    , containers
+    , directory
+    , filepath
+    , http-client >=0.7
+    , http-client-tls >=0.3.6
+    , http-types
+    , random
+    , stm
+    , text >=2.0
+    , time
+
+-- 可执行程序与测试必须以 -threaded 链接：取消与超时依赖阻塞的网络调用能被中断。
+test-suite baize-ai-test
+  import: shared
+  default-extensions: DataKinds, KindSignatures
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  other-modules:
+      Baize.Test.AuthTests
+      Baize.Test.FauxTests
+      Baize.Test.PiMessagesTests
+      Baize.Test.Support
+  build-depends:
+      base
+    , baize-ai
+    , baize-core
+    , aeson
+    , async
+    , bytestring
+    , containers
+    , tasty
+    , tasty-hunit
+    , text
+  ghc-options: -threaded -rtsopts "-with-rtsopts=-N4"

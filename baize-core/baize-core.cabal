@@ -7,6 +7,10 @@ license: MIT
 license-file: LICENSE
 author: baize contributors
 build-type: Simple
+extra-source-files:
+    test/fixtures/json-schema-test-suite/**/*.json
+    test/fixtures/json-schema-test-suite/LICENSE
+    test/fixtures/meta-schemas/*.json
 
 -- 所有包共用的语言设置。类型级的扩展（DataKinds、GADTs 等）按文件单独打开，
 -- 这样一眼能看出哪些模块依赖类型级编程。
@@ -35,7 +39,14 @@ library
   exposed-modules:
       Baize.Abort
       Baize.Api
+      Baize.Codec
+      Baize.Codec.Common
+      Baize.Codec.Compat
+      Baize.Codec.Message
+      Baize.Codec.Model
+      Baize.Codec.Schema
       Baize.Compat
+      Baize.ConstrainedSampling
       Baize.Diagnostic
       Baize.Empty
       Baize.Errors
@@ -45,7 +56,9 @@ library
       Baize.Json
       Baize.ModelSchema
       Baize.Options
+      Baize.Overflow
       Baize.Response
+      Baize.Retry
       Baize.Text
       Baize.TransformMessages
       Baize.Transcript
@@ -58,6 +71,13 @@ library
       Baize.Telemetry
       Baize.Time
       Baize.Types
+      Baize.Validation
+      Baize.Validation.Coerce
+      Baize.Validation.Formats
+      Baize.Validation.JsText
+      Baize.Validation.Regex
+      Baize.Validation.Schema
+      Baize.Validation.Uri
   build-depends:
       base >=4.20 && <5
     , aeson >=2.2
@@ -69,6 +89,9 @@ library
     , text >=2.0
     , time
     , clock
+    , regex-base
+    , regex-pcre-builtin
+    , unordered-containers
     , vector
 
 -- 可执行程序与测试必须以 -threaded 链接：取消与超时依赖阻塞的网络调用能被中断。
@@ -80,17 +103,22 @@ test-suite baize-core-test
   main-is: Main.hs
   other-modules:
       Baize.Test.AbortTests
+      Baize.Test.CodecTests
+      Baize.Test.ConstrainedSamplingTests
       Baize.Test.CostTests
       Baize.Test.EstimateTests
       Baize.Test.EventStreamTests
       Baize.Test.HeadersTests
       Baize.Test.IdentityTests
       Baize.Test.JsonParseTests
+      Baize.Test.OverflowTests
+      Baize.Test.RetryTests
       Baize.Test.SimpleOptionsTests
       Baize.Test.StreamingJsonTests
       Baize.Test.ThinkingTests
       Baize.Test.TranscriptTests
       Baize.Test.TransformMessagesTests
+      Baize.Test.ValidationTests
   build-depends:
       base
     , baize-core
@@ -105,4 +133,6 @@ test-suite baize-core-test
     , tasty-quickcheck
     , text
     , time
+    , unordered-containers
+    , vector
   ghc-options: -threaded -rtsopts "-with-rtsopts=-N4"

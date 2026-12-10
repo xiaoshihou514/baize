@@ -79,6 +79,9 @@ data OpenString = OpenString
   -- ^ 已读到的字符，反序。
   , osEscape :: !Text
   -- ^ 读到的转义：空串表示没有，否则是一个反斜杠加至多五个字符。
+  , osHighSurrogate :: Maybe Int
+  -- ^ 已解码、还在等低半部分的高代理项。Text 不能存孤立的代理项，所以它在配对之前不显示；
+  -- 等不到低半部分时显示为 U+FFFD，与 aeson 对完整文本的处理一致。
   }
 
 openStringText :: OpenString -> Text
@@ -136,11 +139,48 @@ simpleEscapes =
   , ('t', "\t")
   ]
 
--- 给开放的字符串追加一段已解码的文本。
+-- 给开放的字符串追加一段已解码的文本。等配对的高代理项先显示为 U+FFFD。
 appendString :: Text -> StreamingJsonParser -> StreamingJsonParser
-appendString value parser = case sjString parser of
+appendString value parser
+  | T.null value = parser
+  | otherwise = case sjString parser of
+      Nothing -> parser
+      Just open ->
+        let open' = flushHighSurrogate open
+         in parser
+              { sjString = Just open' {osChunks = value : osChunks open'}
+              , sjDirty = sjDirty parser || showsValue open
+              }
+
+-- 值字符串的变化会改变快照；键与无效位置的字符串不会。
+showsValue :: OpenString -> Bool
+showsValue open = not (osIsKey open) && osSlot open /= Nothing
+
+-- 没等到低半部分的高代理项显示为 U+FFFD。
+flushHighSurrogate :: OpenString -> OpenString
+flushHighSurrogate open = case osHighSurrogate open of
+  Nothing -> open
+  Just _ -> open {osChunks = T.singleton replacementChar : osChunks open, osHighSurrogate = Nothing}
+
+replacementChar :: Char
+replacementChar = '\xFFFD'
+
+-- 一个 \u 转义解码出的 UTF-16 码元：代理项两两配成一个字符。
+appendCodeUnit :: Int -> StreamingJsonParser -> StreamingJsonParser
+appendCodeUnit code parser = case sjString parser of
   Nothing -> parser
-  Just open -> parser {sjString = Just open {osChunks = if T.null value then osChunks open else value : osChunks open}}
+  Just open
+    | isHigh code ->
+        let open' = flushHighSurrogate open
+         in parser {sjString = Just open' {osHighSurrogate = Just code}, sjDirty = sjDirty parser || showsValue open}
+    | isLow code, Just high <- osHighSurrogate open ->
+        let combined = chr (0x10000 + (high - 0xD800) * 0x400 + (code - 0xDC00))
+         in appendString (T.singleton combined) (parser {sjString = Just open {osHighSurrogate = Nothing}})
+    | isLow code -> appendString (T.singleton replacementChar) parser
+    | otherwise -> appendString (T.singleton (chr code)) parser
+  where
+    isHigh c = c >= 0xD800 && c <= 0xDBFF
+    isLow c = c >= 0xDC00 && c <= 0xDFFF
 
 -- 字符串里的一个普通字符。
 plainStringChar :: Char -> StreamingJsonParser -> StreamingJsonParser
@@ -177,7 +217,7 @@ hexDigit c open parser =
   let escape' = osEscape open <> T.singleton c
    in if T.length escape' < 6
         then parser {sjString = Just open {osEscape = escape'}}
-        else appendString (T.singleton (chr (hexValue (T.drop 2 escape')))) (parser {sjString = Just open {osEscape = ""}})
+        else appendCodeUnit (hexValue (T.drop 2 escape')) (parser {sjString = Just open {osEscape = ""}})
 
 hexValue :: Text -> Int
 hexValue = T.foldl' (\acc c -> acc * 16 + digitValue c) 0
@@ -191,8 +231,9 @@ hexValue = T.foldl' (\acc c -> acc * 16 + digitValue c) 0
 endString :: StreamingJsonParser -> StreamingJsonParser
 endString parser = case sjString parser of
   Nothing -> parser
-  Just open ->
-    let text = openStringText open
+  Just open0 ->
+    let open = flushHighSurrogate open0
+        text = openStringText open
         cleared = parser {sjString = Nothing}
      in if osIsKey open
           then case sjStack cleared of
@@ -227,7 +268,7 @@ structural c parser = case c of
 scalarChar :: Char -> StreamingJsonParser -> StreamingJsonParser
 scalarChar c parser
   | isDelimiter c = structural c (endScalar parser)
-  | otherwise = parser {sjScalar = sjScalar parser <> T.singleton c}
+  | otherwise = parser {sjScalar = sjScalar parser <> T.singleton c, sjDirty = sjDirty parser || sjScalarSlot parser /= Nothing}
 
 isDelimiter :: Char -> Bool
 isDelimiter c = c `elem` (" \t\n\r,:{}[]\"" :: String)
@@ -247,7 +288,7 @@ valueSlot parser = case sjStack parser of
 
 -- 字符串开始。对象里处在键的位置上的字符串是键。
 startString :: StreamingJsonParser -> StreamingJsonParser
-startString parser = parser {sjString = Just open}
+startString parser = parser {sjString = Just open, sjDirty = sjDirty parser || showsValue open}
   where
     isKeyPosition = case sjStack parser of
       (frame@Frame {frContainer = ObjectContainer _} : _)
@@ -255,13 +296,14 @@ startString parser = parser {sjString = Just open}
       _ -> False
     open =
       if isKeyPosition
-        then OpenString {osIsKey = True, osSlot = Nothing, osChunks = [], osEscape = ""}
+        then OpenString {osIsKey = True, osSlot = Nothing, osChunks = [], osEscape = "", osHighSurrogate = Nothing}
         else
           OpenString
             { osIsKey = False
             , osSlot = valueSlot parser
             , osChunks = []
             , osEscape = ""
+            , osHighSurrogate = Nothing
             }
 
 -- 容器打开。
@@ -332,10 +374,10 @@ numberValue token = case A.decodeStrict (TE.encodeUtf8 token) of
 -- 数字：-?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
 isJsonNumber :: Text -> Bool
 isJsonNumber input
+  | T.null integer = False
   -- 0 之后不能再有整数位。
-  | T.head integer == '0' && T.length integer > 1 = False
-  | not (T.null integer) = fractional (T.drop (T.length integer) unsigned)
-  | otherwise = False
+  | T.isPrefixOf "0" integer && T.length integer > 1 = False
+  | otherwise = fractional (T.drop (T.length integer) unsigned)
   where
     unsigned = case T.uncons input of
       Just ('-', rest) -> rest
@@ -363,14 +405,16 @@ isJsonNumber input
 pendingScalarValue :: Text -> Maybe JsonValue
 pendingScalarValue token
   -- 字面量：读到的字符是它的前缀时显示它的值。
-  | any (token `T.isPrefixOf`) ["true", "false", "null"] = scalarValue token
+  | Just value <- lookup True [(token `T.isPrefixOf` literal, value) | (literal, value) <- literals] = Just value
   | isJsonNumber token = numberValue token
   -- 没有数字的指数被忽略：显示底数。
-  | otherwise = numberValue (mantissa token)
+  | (candidate, rest) <- T.break (\c -> c == 'e' || c == 'E') token
+  , rest `elem` ["e", "E", "e+", "e-", "E+", "E-"]
+  , isJsonNumber candidate =
+      numberValue candidate
+  | otherwise = Nothing
   where
-    mantissa value =
-      let (candidate, rest) = T.break (\c -> c == 'e' || c == 'E') value
-       in if rest `elem` ["e", "E", "e+", "e-", "E+", "E-"] then candidate else value
+    literals = [("true", A.Bool True), ("false", A.Bool False), ("null", A.Null)]
 
 -- | 到目前为止读到的值；还没有值开始时为 Nothing。结果是一个不会变化的纯值。
 jsonSnapshot :: StreamingJsonParser -> Maybe JsonValue
@@ -461,7 +505,7 @@ appendArguments delta stream = partialOf stream {tasChunks = if T.null delta the
 -- 否则从头开始，返回『Nothing』。两种情况都返回这份文本的部分参数。
 replaceArguments :: Text -> ToolCallArgumentsStream -> (Maybe Text, JsonObject, ToolCallArgumentsStream)
 replaceArguments text stream
-  | text `T.isPrefixOf` argumentsText stream =
+  | argumentsText stream `T.isPrefixOf` text =
       let delta = T.drop (T.length (argumentsText stream)) text
           (arguments, stream') = appendArguments delta stream
        in (Just delta, arguments, stream')

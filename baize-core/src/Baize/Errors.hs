@@ -7,36 +7,38 @@ module Baize.Errors
   , modelsErrorWith
   , formatThrownValue
   , withCauseDetail
+  , ProviderFailure (..)
+  , failWith
   ) where
 
-import Control.Exception (Exception (..), SomeException)
+import Control.Exception (Exception (..), SomeException, throwIO)
 import Data.Text (Text)
 import qualified Data.Text as T
 
 -- | 错误码，对应上游的字符串字面量联合。
 data ModelsErrorCode
-  = ModelSource
+  = ErrModelSource
   -- ^ model_source：模型来源刷新失败。
-  | ModelValidation
+  | ErrModelValidation
   -- ^ model_validation：模型定义未通过校验。
-  | ProviderError
+  | ErrProvider
   -- ^ provider：未知的提供商、模型或操作。
-  | StreamError
+  | ErrStream
   -- ^ stream：流请求本身失败。
-  | AuthError
+  | ErrAuth
   -- ^ auth：API 密钥解析或凭据存储失败。
-  | OAuthError
+  | ErrOAuth
   -- ^ oauth：OAuth 令牌刷新或登录失败。
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | 错误码的线格式。
 modelsErrorCodeText :: ModelsErrorCode -> Text
-modelsErrorCodeText ModelSource = "model_source"
-modelsErrorCodeText ModelValidation = "model_validation"
-modelsErrorCodeText ProviderError = "provider"
-modelsErrorCodeText StreamError = "stream"
-modelsErrorCodeText AuthError = "auth"
-modelsErrorCodeText OAuthError = "oauth"
+modelsErrorCodeText ErrModelSource = "model_source"
+modelsErrorCodeText ErrModelValidation = "model_validation"
+modelsErrorCodeText ErrProvider = "provider"
+modelsErrorCodeText ErrStream = "stream"
+modelsErrorCodeText ErrAuth = "auth"
+modelsErrorCodeText ErrOAuth = "oauth"
 
 -- | Models 集合抛出的错误。调用方通常只看『modelsErrorMessage』，所以原因的细节已经并入其中。
 data ModelsError = ModelsError
@@ -80,3 +82,16 @@ withCauseDetail message cause
   | otherwise = message <> ": " <> detail
   where
     detail = formatThrownValue cause
+
+-- | 提供商或协议层的一般失败，展示文本就是它的消息本身。
+-- 对应上游里 `throw new Error(message)` 的用法：消息会原样进入回复的 errorMessage，
+-- 重试与溢出判定的正则依赖它的措辞，所以不能带任何前缀。
+newtype ProviderFailure = ProviderFailure Text
+  deriving (Show)
+
+instance Exception ProviderFailure where
+  displayException (ProviderFailure message) = T.unpack message
+
+-- | 抛出一个『ProviderFailure』。
+failWith :: Text -> IO a
+failWith = throwIO . ProviderFailure

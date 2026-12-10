@@ -828,8 +828,10 @@ class IsModel m where
   modelInfoRank :: m -> Maybe Int
   modelInfoLabel :: m -> Maybe Text
   modelInfoType :: m -> ModelType
+  -- | 装进『AnyModel』，用于回调等只认识任意模型的地方。
+  toAnyModel :: m -> AnyModel
 
-instance IsModel (Model api) where
+instance KnownApi api => IsModel (Model api) where
   modelInfoId = modelIdOf
   modelInfoName = modelNameOf
   modelInfoApi = modelApiText
@@ -841,6 +843,7 @@ instance IsModel (Model api) where
   modelInfoRank = mfRank . modelFields
   modelInfoLabel = mfLabel . modelFields
   modelInfoType _ = Chat
+  toAnyModel = AnyChat . SomeModel
 
 instance IsModel ImageModel where
   modelInfoId = imgId
@@ -854,6 +857,7 @@ instance IsModel ImageModel where
   modelInfoRank = imgRank
   modelInfoLabel = imgLabel
   modelInfoType _ = Image
+  toAnyModel = AnyImage
 
 instance IsModel ClassifierModel where
   modelInfoId = clfId
@@ -867,6 +871,7 @@ instance IsModel ClassifierModel where
   modelInfoRank = clfRank
   modelInfoLabel = clfLabel
   modelInfoType _ = Classifier
+  toAnyModel = AnyClassifier
 
 -- | 类型参数未知的聊天模型。动态查到的模型都是这个类型；用『narrowApi』收窄到一个具体的 API。
 -- 构造子带着『KnownApi』约束，所以模式匹配之后就能对任意已知 API 的模型调用函数。
@@ -887,6 +892,7 @@ instance IsModel SomeModel where
   modelInfoRank (SomeModel m) = modelInfoRank m
   modelInfoLabel (SomeModel m) = modelInfoLabel m
   modelInfoType _ = Chat
+  toAnyModel = AnyChat
 
 instance Eq SomeModel where
   SomeModel (a :: Model apiA) == SomeModel (b :: Model apiB) =
@@ -951,6 +957,7 @@ instance IsModel AnyModel where
     AnyChat _ -> Chat
     AnyImage _ -> Image
     AnyClassifier _ -> Classifier
+  toAnyModel = id
 
 -- | 两个模型是否相同：类型、id 与提供商都相同。
 modelsAreEqual :: (IsModel a, IsModel b) => a -> b -> Bool

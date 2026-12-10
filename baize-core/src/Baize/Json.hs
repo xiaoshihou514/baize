@@ -26,7 +26,7 @@ import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as BL
-import Data.Char (chr, isHexDigit, ord)
+import Data.Char (chr, digitToInt, isHexDigit, ord)
 import Data.List (sortOn)
 import qualified Data.Scientific as Scientific
 import Data.Text (Text)
@@ -86,15 +86,30 @@ repairJson input = T.pack (go (T.unpack input) False)
       | c == '\\' = case rest of
           [] -> "\\\\"
           (next : rest')
-            | next == 'u' ->
-                let hex = take 4 rest'
-                in if length hex == 4 && all isHexDigit hex
-                    then '\\' : 'u' : hex ++ go (drop 4 rest') True
-                    else "\\\\" ++ go rest True
+            | next == 'u'
+            , Just code <- hexEscape rest' ->
+                let after = drop 4 rest'
+                 in if
+                      -- 成对的代理项原样保留。
+                      | isHigh code
+                      , ('\\' : 'u' : lowRest) <- after
+                      , Just low <- hexEscape lowRest
+                      , isLow low ->
+                          '\\' : 'u' : take 4 rest' ++ '\\' : 'u' : take 4 lowRest ++ go (drop 4 lowRest) True
+                      -- 孤立的代理项：JSON.parse 接受它们，但 Text 存不下、aeson 拒绝它们，
+                      -- 所以换成 U+FFFD，与流式解析的显示一致。
+                      | isHigh code || isLow code -> "\\ufffd" ++ go after True
+                      | otherwise -> '\\' : 'u' : take 4 rest' ++ go after True
+            | next == 'u' -> "\\\\" ++ go rest True
             | next `elem` ("\"\\/bfnrt" :: String) -> '\\' : next : go rest' True
             | otherwise -> "\\\\" ++ go rest True
       | c <= '\x1f' = escapeControl c ++ go rest True
       | otherwise = c : go rest True
+    hexEscape digits =
+      let hex = take 4 digits
+       in if length hex == 4 && all isHexDigit hex then Just (foldl (\acc d -> acc * 16 + digitToInt d) 0 hex) else Nothing
+    isHigh code = code >= 0xD800 && code <= (0xDBFF :: Int)
+    isLow code = code >= 0xDC00 && code <= (0xDFFF :: Int)
     escapeControl c = case c of
       '\b' -> "\\b"
       '\f' -> "\\f"

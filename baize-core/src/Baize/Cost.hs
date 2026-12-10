@@ -11,9 +11,7 @@ module Baize.Cost
 
 import Baize.ModelSchema (ModelCost (..), ModelCostTier (..))
 import Baize.Types
-import Data.List (maximumBy)
 import Data.Maybe (fromMaybe)
-import Data.Ord (comparing)
 import Data.Text (Text)
 import qualified Data.Text as T
 
@@ -30,13 +28,16 @@ ratesOnly cost =
     }
 
 -- 命中的价格档：请求输入量超过门槛的最高一档，没有命中时是基础价格。
+-- 门槛相同的几档取先列出的一档，与上游一致。
 ratesFor :: ModelCost -> Int -> ModelCost
-ratesFor modelCost inputTokens = case mcTiers modelCost of
-  Nothing -> ratesOnly modelCost
-  Just tiers ->
-    case [tier | tier <- tiers, fromIntegral inputTokens > tierInputTokensAbove tier] of
-      [] -> ratesOnly modelCost
-      matching -> ratesOnly (tierCost (maximumBy (comparing tierInputTokensAbove) matching))
+ratesFor modelCost inputTokens =
+  ratesOnly (maybe modelCost tierCost (foldl' pick Nothing (fromMaybe [] (mcTiers modelCost))))
+  where
+    pick matched tier
+      | fromIntegral inputTokens > tierInputTokensAbove tier
+      , maybe True ((tierInputTokensAbove tier >) . tierInputTokensAbove) matched =
+          Just tier
+      | otherwise = matched
 
 -- | 按模型的目录单价计算一次用量的成本（美元）。
 --

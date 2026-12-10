@@ -152,23 +152,14 @@ getDeclaredTools messages = map snd (foldl' step [] (systemMessagesOf messages))
 --
 -- 已弃用：没有内置传输需要它了，Anthropic 用内联的 tool_definition 块表达重定义。保留以兼容。
 hasToolRedefinitions :: [Message] -> Bool
-hasToolRedefinitions messages = go [] (systemMessagesOf messages)
+hasToolRedefinitions messages = go [] (concatMap smToolsAdded (systemMessagesOf messages))
   where
-    -- declared 保存每个名字的第一次声明。
+    -- 逐个工具登记，同一条消息里的后一次声明也要与前一次比较。
+    -- declared 保存每个名字最近一次的声明；能走到登记这一步，它与之前的声明必然相同。
     go _ [] = False
-    go declared (message : rest) =
-      let conflicts =
-            [ ()
-            | tool <- smToolsAdded message
-            , Just earlier <- [lookup (toolName tool) declared]
-            , not (declarationsEqual tool earlier)
-            ]
-          declared' =
-            foldl'
-              (\acc tool -> if any ((== toolName tool) . fst) acc then acc else acc ++ [(toolName tool, tool)])
-              declared
-              (smToolsAdded message)
-       in not (null conflicts) || go declared' rest
+    go declared (tool : rest) = case lookup (toolName tool) declared of
+      Just earlier | not (declarationsEqual earlier tool) -> True
+      _ -> go (setEntry (toolName tool) tool declared) rest
 
 -- | 工具历史里是否有只做新增的传输无法回放的移除或同名重声明。
 hasNonAdditiveToolChanges :: [Message] -> Bool

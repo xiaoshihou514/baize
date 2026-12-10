@@ -14,6 +14,7 @@ import Baize.ModelSchema (Modality (..))
 import Baize.Types
 import Data.List (mapAccumL)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 
@@ -138,32 +139,36 @@ syntheticToolResult timestamp call =
 
 -- 第二遍：给没有结果的工具调用补合成的结果，丢掉出错与被取消的助手消息。
 --
--- pending 是上一条助手消息里还没有结果的工具调用；held 是夹在工具调用与结果之间的系统消息：
--- 系统消息对工具调用的计数是透明的，扣住它放到结果之后，它就不会让稍后才得到回答的调用多出一条结果。
+-- pending 是上一条助手消息的全部工具调用，answered 是其中已经见到结果的 id；held 是夹在工具调用
+-- 与结算之间的系统消息：系统消息对工具调用的计数是透明的，扣住它放到结果之后，它就不会让稍后才
+-- 得到回答的调用多出一条结果。
+--
+-- 收到结果时不能把调用从 pending 里删掉：只要还没结算，后面的系统消息就都得扣住，
+-- 否则它会越过先前被扣住的系统消息，打乱系统消息之间的顺序。
 secondPass :: Int -> [Message] -> [Message]
-secondPass timestamp messages = go messages [] []
+secondPass timestamp = go [] Set.empty []
   where
-    go [] pending held = closePending pending held
-    go (message : rest) pending held = case message of
-      MAssistant assistant
-        -- 出错与被取消的助手消息是不完整的一轮，不回放：可能带着不完整的内容，
-        -- 回放会引起 API 错误（例如 OpenAI 的 "reasoning without following item"）。
-        | amStopReason assistant `elem` [StopError, StopAborted] -> closePending pending held ++ go rest [] []
-        | otherwise ->
-            let toolCalls = [call | AToolCall call <- amContent assistant]
-             in closePending pending held ++ MAssistant assistant : go rest toolCalls []
-      MToolResult result ->
-        let pending' = filter ((/= trToolCallId result) . tcId) pending
-         in MToolResult result : go rest pending' held
-      MSystem system
-        | not (null pending) -> go rest pending (held ++ [MSystem system])
-        | otherwise -> MSystem system : go rest pending held
-      -- 新的用户消息打断了工具流程：给孤立的调用补结果。
-      MUser user -> closePending pending held ++ MUser user : go rest [] []
-      other -> other : go rest pending held
+    go pending answered held = \case
+      [] -> closePending pending answered held
+      message : rest -> case message of
+        MAssistant assistant
+          -- 出错与被取消的助手消息是不完整的一轮，不回放：可能带着不完整的内容，
+          -- 回放会引起 API 错误（例如 OpenAI 的 "reasoning without following item"）。
+          | amStopReason assistant `elem` [StopError, StopAborted] ->
+              closePending pending answered held ++ go [] Set.empty [] rest
+          | otherwise ->
+              let toolCalls = [call | AToolCall call <- amContent assistant]
+               in closePending pending answered held ++ message : go toolCalls Set.empty [] rest
+        MToolResult result -> message : go pending (Set.insert (trToolCallId result) answered) held rest
+        MSystem _
+          | not (null pending) -> go pending answered (held ++ [message]) rest
+        -- 新的用户消息打断了工具流程：给孤立的调用补结果。
+        MUser _ -> closePending pending answered held ++ message : go [] Set.empty [] rest
+        _ -> message : go pending answered held rest
 
     -- 结算未得到结果的调用：每条得到一条合成的结果，然后放出被扣住的系统消息。
-    closePending pending held = map (syntheticToolResult timestamp) pending ++ held
+    closePending pending answered held =
+      [syntheticToolResult timestamp call | call <- pending, not (tcId call `Set.member` answered)] ++ held
 
 -- | 把消息列表变成可以发给模型的形态。
 --

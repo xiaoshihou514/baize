@@ -13,10 +13,13 @@ module Baize.Abort
   , throwIfAborted
   , isAborted
   , abortedReason
+  , abortedReasonSTM
   , waitAborted
   , onAbort
   , anyOfSignals
+  , withAnyOfSignals
   , timeoutSignal
+  , withTimeoutSignal
   , TimedOut (..)
   , raceAbort
   , watchAbort
@@ -67,6 +70,7 @@ data AbortHandler = AbortHandler
 
 -- | 取消信号。由『newAbortController』、『anyOfSignals』或『timeoutSignal』产生。
 newtype AbortSignal = AbortSignal (TVar AbortState)
+  deriving (Eq)
 
 -- | 信号加上触发它的能力，对应 AbortController。
 data AbortController = AbortController
@@ -121,6 +125,10 @@ isAborted (AbortSignal tv) = maybe False (const True) . asReason <$> readTVarIO 
 abortedReason :: AbortSignal -> IO (Maybe SomeException)
 abortedReason (AbortSignal tv) = asReason <$> readTVarIO tv
 
+-- | 在事务里读取信号的原因，未触发时为 Nothing。用于把"等资源"与"等取消"合成一个原子的等待。
+abortedReasonSTM :: AbortSignal -> STM (Maybe SomeException)
+abortedReasonSTM (AbortSignal tv) = asReason <$> readTVar tv
+
 -- | 信号已触发时抛出它的原因。
 throwIfAborted :: AbortSignal -> IO ()
 throwIfAborted signal = abortedReason signal >>= mapM_ throwIO
@@ -157,6 +165,7 @@ onAbort (AbortSignal tv) action = do
           state {asHandlers = filter ((/= handlerId) . ahId) (asHandlers state)}
 
 -- | 任一输入信号触发即触发的信号。没有输入时永不触发。
+-- 登记在输入信号上的处理器不会注销；需要清理时用『withAnyOfSignals』。
 anyOfSignals :: [AbortSignal] -> IO AbortSignal
 anyOfSignals signals = do
   controller <- newAbortController
@@ -165,7 +174,28 @@ anyOfSignals signals = do
   where
     link trigger source = void (onAbort source trigger)
 
--- | 给定毫秒后触发的信号。
+-- | 在作用域内使用一个组合信号；离开作用域时注销登记在输入信号上的处理器。
+-- 输入信号长寿（例如调用方跨许多请求复用的信号）时用它，而不是『anyOfSignals』，否则处理器越积越多。
+withAnyOfSignals :: [AbortSignal] -> (AbortSignal -> IO a) -> IO a
+withAnyOfSignals signals action = do
+  controller <- newAbortController
+  bracket
+    (mapM (`onAbort` controllerAbortWith controller) signals)
+    sequence_
+    (\_ -> action (controllerSignal controller))
+
+-- | 在作用域内使用一个给定毫秒后触发的信号；离开作用域时计时线程被结束。
+withTimeoutSignal :: Int -> (AbortSignal -> IO a) -> IO a
+withTimeoutSignal milliseconds action = do
+  controller <- newAbortController
+  withAsync
+    ( do
+        threadDelay (max 0 milliseconds * 1000)
+        controllerAbortWith controller (toException (TimedOut (max 0 milliseconds)))
+    )
+    (\_ -> action (controllerSignal controller))
+
+-- | 给定毫秒后触发的信号。计时线程在触发之前不会结束；需要提前清理时用『withTimeoutSignal』。
 timeoutSignal :: Int -> IO AbortSignal
 timeoutSignal milliseconds = do
   controller <- newAbortController

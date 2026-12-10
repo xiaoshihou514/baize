@@ -1,4 +1,6 @@
-packages: baize-core/
+packages:
+  baize-core/
+  baize-ai/
 
 index-state: 2026-12-09T21:42:38Z
 

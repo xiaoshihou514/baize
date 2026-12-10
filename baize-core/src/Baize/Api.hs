@@ -140,6 +140,8 @@ sameApi WGoogleGenerativeAI WGoogleGenerativeAI = Just Refl
 sameApi WGoogleVertex WGoogleVertex = Just Refl
 sameApi WGoogleInteractions WGoogleInteractions = Just Refl
 sameApi WPiMessages WPiMessages = Just Refl
+-- 两个自定义 API 的模型类型参数都是 'CustomApi；具体是哪个自定义 API 由模型里的名字区分。
+sameApi WCustomApi WCustomApi = Just Refl
 sameApi _ _ = Nothing
 
 -- | 不带自定义字符串的已知 API，打包其类型参数。
