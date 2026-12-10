@@ -32,8 +32,16 @@ library
       Baize.Adapter
       Baize.Api.AnthropicMessages
       Baize.Api.AzureOpenAIResponses
+      Baize.Api.Bedrock.Config
+      Baize.Api.Bedrock.EventStream
+      Baize.Api.Bedrock.Request
+      Baize.Api.Bedrock.SigV4
       Baize.Api.BedrockConverseStream
       Baize.Api.CloudflareWorkersAISystemOne
+      Baize.Api.Google.GenerateContent
+      Baize.Api.Google.InteractionsErrors
+      Baize.Api.Google.Shared
+      Baize.Api.Google.VertexCredentials
       Baize.Api.GoogleGenerativeAI
       Baize.Api.GoogleInteractions
       Baize.Api.GoogleVertex
@@ -58,6 +66,7 @@ library
       Baize.Api.TypesafeSystemOne
       Baize.Auth
       Baize.Auth.Types
+      Baize.Catalog
       Baize.ErrorBody
       Baize.Faux
       Baize.Http
@@ -65,14 +74,24 @@ library
       Baize.LazyStream
       Baize.Models
       Baize.OAuth.Anthropic
+      Baize.OAuth.Browser
+      Baize.OAuth.CallbackServer
+      Baize.OAuth.DeviceCode
       Baize.OAuth.GithubCopilot
       Baize.OAuth.GoogleAiUltra
       Baize.OAuth.KimiCoding
+      Baize.OAuth.Loopback
+      Baize.OAuth.ManualInput
       Baize.OAuth.Meta
       Baize.OAuth.OpenAIChatGPT
       Baize.OAuth.OpenAICodex
       Baize.OAuth.OpenRouter
+      Baize.OAuth.Page
+      Baize.OAuth.Pkce
       Baize.OAuth.Radius
+      Baize.OAuth.Runtime
+      Baize.OAuth.TrustedUrl
+      Baize.OAuth.Url
       Baize.OAuth.XAI
       Baize.Provider
       Baize.ProviderEnv
@@ -119,6 +138,7 @@ test-suite baize-ai-test
       Baize.Test.AnthropicTests
       Baize.Test.AuthTests
       Baize.Test.BedrockTests
+      Baize.Test.CatalogTests
       Baize.Test.FauxTests
       Baize.Test.GoogleTests
       Baize.Test.ImagesClassifiersTests
@@ -136,8 +156,13 @@ test-suite baize-ai-test
     , baize-core
     , aeson
     , async
+    , base64-bytestring
     , bytestring
+    , case-insensitive
     , containers
+    , http-client
+    , http-types
+    , network
     , tasty
     , tasty-hunit
     , text
