@@ -6,6 +6,7 @@
 --   * 出错或被取消的助手消息：整条不回放。
 module Baize.TransformMessages
   ( transformMessages
+  , transformMessagesWithSource
   , SplitErrorToolResult (..)
   , splitErrorToolResultImages
   ) where
@@ -84,7 +85,7 @@ isSameModel provider api modelId message =
 
 -- 第一遍：图片降级、思考块与签名的取舍、工具调用 id 的归一化。
 -- 返回工具调用 id 到归一化 id 的映射与变换后的消息。
-firstPass :: [Modality] -> Text -> Text -> Text -> Maybe (Text -> Text) -> [Message] -> [Message]
+firstPass :: [Modality] -> Text -> Text -> Text -> Maybe (AssistantMessage -> Text -> Text) -> [Message] -> [Message]
 firstPass input provider api modelId normalizeToolCallId messages =
   snd (mapAccumL transform Map.empty (downgradeUnsupportedImages input messages))
   where
@@ -94,11 +95,11 @@ firstPass input provider api modelId normalizeToolCallId messages =
             (idMap, MToolResult message {trToolCallId = normalized})
       MAssistant message ->
         let sameModel = isSameModel provider api modelId message
-            (idMap', content) = mapAccumL (transformBlock sameModel) idMap (amContent message)
+            (idMap', content) = mapAccumL (transformBlock message sameModel) idMap (amContent message)
          in (idMap', MAssistant message {amContent = concat content})
       other -> (idMap, other)
 
-    transformBlock sameModel idMap = \case
+    transformBlock source sameModel idMap = \case
       -- 另一个模型的思考被丢弃：签名与加密推理只对产生它们的模型有效，而可读的思考作为纯文本
       -- 发过去会让新模型把它当成回复的一部分。
       AThinking block
@@ -115,7 +116,7 @@ firstPass input provider api modelId normalizeToolCallId messages =
          in case normalizeToolCallId of
               Just normalize
                 | not sameModel ->
-                    let normalizedId = normalize (tcId call)
+                    let normalizedId = normalize source (tcId call)
                      in if normalizedId == tcId call
                           then (idMap, [AToolCall unsigned])
                           else (Map.insert (tcId call) normalizedId idMap, [AToolCall unsigned {tcId = normalizedId}])
@@ -176,5 +177,11 @@ secondPass timestamp = go [] Set.empty []
 -- 它把来自其他模型的工具调用 id 改写成提供商接受的形式，对应的工具结果随之改写。
 -- 最后的参数是合成结果使用的时间戳（Unix 毫秒）。
 transformMessages :: [Modality] -> Text -> Text -> Text -> Maybe (Text -> Text) -> Int -> [Message] -> [Message]
-transformMessages input provider api modelId normalizeToolCallId timestamp messages =
+transformMessages input provider api modelId normalizeToolCallId =
+  transformMessagesWithSource input provider api modelId (fmap const normalizeToolCallId)
+
+-- | 同『transformMessages』，但归一化函数还收到产生这次工具调用的助手消息，
+-- 对应上游 normalizeToolCallId 的第三个参数 source：有的 API 按来源的提供商与 API 决定改写方式。
+transformMessagesWithSource :: [Modality] -> Text -> Text -> Text -> Maybe (AssistantMessage -> Text -> Text) -> Int -> [Message] -> [Message]
+transformMessagesWithSource input provider api modelId normalizeToolCallId timestamp messages =
   secondPass timestamp (firstPass input provider api modelId normalizeToolCallId messages)

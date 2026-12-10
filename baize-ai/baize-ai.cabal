@@ -33,6 +33,7 @@ library
       Baize.Adapter
       Baize.Api.AnthropicMessages
       Baize.Api.AzureOpenAIResponses
+      Baize.Api.AzureOpenAIResponses.Config
       Baize.Api.Bedrock.Config
       Baize.Api.Bedrock.EventStream
       Baize.Api.Bedrock.Request
@@ -52,17 +53,32 @@ library
       Baize.Api.Mistral.ToolCallId
       Baize.Api.MistralConversations
       Baize.Api.OpenAICodexResponses
+      Baize.Api.OpenAICodexResponses.WebSocket
       Baize.Api.OpenAICompletions
+      Baize.Api.OpenAICompletions.Compat
+      Baize.Api.OpenAICompletions.Messages
+      Baize.Api.OpenAICompletions.OrderedJson
+      Baize.Api.OpenAICompletions.Params
+      Baize.Api.OpenAICompletions.Reasoning
       Baize.Api.OpenAIDecisions
       Baize.Api.OpenAIResponses
+      Baize.Api.OpenAIResponses.Client
+      Baize.Api.OpenAIResponses.Convert
+      Baize.Api.OpenAIResponses.Shared
+      Baize.Api.OpenAIResponses.Stream
       Baize.Api.OpenRouterChatImages
       Baize.Api.OpenRouterImages
       Baize.Api.PiDecision
       Baize.Api.PiImage
       Baize.Api.PiMessages
+      Baize.Api.Shared.Classifier
       Baize.Api.Shared.CopilotHeaders
+      Baize.Api.Shared.JsonOperation
       Baize.Api.Shared.OpenAIPromptCache
+      Baize.Api.Shared.OpenRouterImages
+      Baize.Api.Shared.PiUsage
       Baize.Api.Shared.StrictToolLimits
+      Baize.Api.Shared.SystemOne
       Baize.Api.TypesafeSystemOne
       Baize.Auth
       Baize.Auth.Types
@@ -217,6 +233,7 @@ test-suite baize-ai-test
     , http-client
     , http-types
     , network
+    , stm
     , tasty
     , tasty-hunit
     , text
