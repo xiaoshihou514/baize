@@ -23,9 +23,28 @@
 
 各适配器与上游的有意差异写在对应模块的开头注释里，跨模块的差异见 [docs/设计.md](docs/设计.md)。
 
-## 构建
+## 通过 Git 引入 0.1.0
 
-从 Hackage 安装 `baize-ai` 时，建议使用 GHC 9.12.4。当前 TLS 依赖链里的 `serialise` 和 `cborg` 仍限制 `base < 4.22`；使用 GHC 9.14 的下游项目不会继承本仓库的构建配置。
+白泽 `0.1.0` 从 [Git 标签 `v0.1.0`](https://github.com/xiaoshihou514/baize/tree/v0.1.0) 分发，不需要在 Hackage 上安装白泽本身。使用 Cabal 时，把下面一段加到你项目的 `cabal.project`，保留原有的 `packages` 字段：
+
+```cabal
+source-repository-package
+  type: git
+  location: https://github.com/xiaoshihou514/baize.git
+  tag: v0.1.0
+  subdir: baize-core baize-ai
+```
+
+在你项目的 `.cabal` 文件中添加 `build-depends: baize-ai ^>=0.1.0`，然后运行 `cabal update` 和 `cabal build`。只用核心模块时，可以把 `subdir` 改成 `baize-core`，并依赖 `baize-core ^>=0.1.0`；如果直接导入核心模块，也应显式声明该依赖。需要锁定到具体提交时，可把 `tag` 的值换成该标签所指提交的完整哈希。
+
+使用 `baize-ai` 时，GHC 9.12.4 不需要额外配置。使用 GHC 9.14 时，TLS 依赖链中的 `serialise` 和 `cborg` 仍限制 `base < 4.22`；Cabal 不会继承本仓库的构建配置，需要在你自己的 `cabal.project` 中加上：
+
+```cabal
+if impl(ghc == 9.14.*)
+  allow-newer: serialise-0.2.6.1:base, cborg-0.2.10.0:base
+```
+
+## 从仓库构建
 
 本仓库使用 `cabal-install` 3.18.2.0，固定 Hackage 索引快照；仅在 GHC 9.14 下放宽上述两个依赖各一个已知版本对 `base` 的上界。两个发布包只声明兼容的依赖版本范围，不逐一锁定版本。直接依赖的用途与版本取舍见[依赖审查](docs/依赖审查.md)。
 
