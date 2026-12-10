@@ -23,19 +23,21 @@
 
 各适配器与上游的有意差异写在对应模块的开头注释里，跨模块的差异见 [docs/设计.md](docs/设计.md)。
 
-## 通过 Git 引入 0.1.0
+## 通过 Git 引入 0.2.0
 
-白泽 `0.1.0` 从 [Git 标签 `v0.1.0`](https://github.com/xiaoshihou514/baize/tree/v0.1.0) 分发，不需要在 Hackage 上安装白泽本身。使用 Cabal 时，把下面一段加到你项目的 `cabal.project`，保留原有的 `packages` 字段：
+白泽 `0.2.0` 从 [Git 标签 `v0.2.0`](https://github.com/xiaoshihou514/baize/tree/v0.2.0) 分发，不需要在 Hackage 上安装白泽本身。使用 Cabal 时，把下面一段加到你项目的 `cabal.project`，保留原有的 `packages` 字段：
 
 ```cabal
 source-repository-package
   type: git
   location: https://github.com/xiaoshihou514/baize.git
-  tag: v0.1.0
+  tag: v0.2.0
   subdir: baize-core baize-ai
 ```
 
-在你项目的 `.cabal` 文件中添加 `build-depends: baize-ai ^>=0.1.0`，然后运行 `cabal update` 和 `cabal build`。只用核心模块时，可以把 `subdir` 改成 `baize-core`，并依赖 `baize-core ^>=0.1.0`；如果直接导入核心模块，也应显式声明该依赖。需要锁定到具体提交时，可把 `tag` 的值换成该标签所指提交的完整哈希。
+在你项目的 `.cabal` 文件中添加 `build-depends: baize-ai ^>=0.2.0`，然后运行 `cabal update` 和 `cabal build`。只用核心模块时，可以把 `subdir` 改成 `baize-core`，并依赖 `baize-core ^>=0.2.0`；如果直接导入核心模块，也应显式声明该依赖。需要锁定到具体提交时，可把 `tag` 的值换成该标签所指提交的完整哈希。
+
+两个包均以 `GHC2024` 为默认语言，持续测试 GHC 9.12.4 与 9.14.2。这不会更改使用方项目自己的默认语言。
 
 使用 `baize-ai` 时，GHC 9.12.4 不需要额外配置。使用 GHC 9.14 时，TLS 依赖链中的 `serialise` 和 `cborg` 仍限制 `base < 4.22`；Cabal 不会继承本仓库的构建配置，需要在你自己的 `cabal.project` 中加上：
 
@@ -84,10 +86,10 @@ Providers:
 
 ## 从代码里使用
 
-`Baize.AI` 是公开入口，再导出最常用的类型与函数，包括内置提供商（`Baize.Providers.All`）。下面是一次最小的请求，需要 `DataKinds` 与 `OverloadedStrings` 两个扩展：
+`Baize.AI` 是公开入口，再导出最常用的类型与函数，包括内置提供商（`Baize.Providers.All`）。下面的请求以 `GHC2024` 为语言版本，并启用 `OverloadedStrings`：
 
 ```haskell
-{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE GHC2024 #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 import Baize.AI
@@ -109,6 +111,8 @@ main = do
 从目录里查到的模型，编译时不知道它的 API，所以类型是 `SomeModel`。`narrowApi` 按模型自己的 API 见证把它收窄到 `'AnthropicMessages`，对不上时得到 `Nothing`；之后 `completeSimple` 就只接受这个 API 的选项。
 
 认证从环境变量或 `auth.json` 解析，例如 `ANTHROPIC_API_KEY`。没有配置时上面的程序打印 `StopError`，最终消息的 `amErrorMessage` 说明原因。
+
+如需边接收边更新界面，改用 `streamSimple`，再用 `collectEvents` 逐个处理事件；它在流终止后返回最终的 `AssistantMessage`。每个 `EvBlock` 的 `blockPartial` 都是当时的不可变消息快照，可直接保留。准备请求失败时可能只收到 `EvError`，没有 `EvStart`。同一条流只应交给一个事件消费者；只需要最终消息时可以调用 `streamResult`，它不消费事件。
 
 ## 测试
 

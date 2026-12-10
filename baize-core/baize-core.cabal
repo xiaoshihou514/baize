@@ -1,6 +1,6 @@
 cabal-version: 2.4
 name: baize-core
-version: 0.1.0
+version: 0.2.0
 synopsis: 白泽（baize）的核心类型与纯逻辑：pi-ai 的 Haskell 迁移的基础层
 description: 白泽是 pi-ai 的 Haskell 迁移。baize-core 放模型、消息、事件流、取消信号、流式 JSON 解析、转录回放、重试与溢出判定等不依赖网络的类型与逻辑。
 category: Data
@@ -25,26 +25,15 @@ source-repository head
   location: https://github.com/xiaoshihou514/baize.git
   subdir: baize-core
 
--- 所有包共用的语言设置。类型级的扩展（DataKinds、GADTs 等）按文件单独打开，
--- 这样一眼能看出哪些模块依赖类型级编程。
+-- 本包各组件共享语言设置；只额外列出 GHC2024 没有启用的扩展。
 common shared
-  default-language: GHC2021
+  default-language: GHC2024
   build-depends: base >=4.20 && <5
   default-extensions:
-      BangPatterns
-    , BlockArguments
-    , DeriveFoldable
-    , DeriveFunctor
-    , DeriveGeneric
-    , DeriveTraversable
-    , LambdaCase
+      BlockArguments
     , MultiWayIf
-    , NumericUnderscores
     , OverloadedStrings
     , RecordWildCards
-    , ScopedTypeVariables
-    , TupleSections
-    , TypeApplications
   ghc-options: -Wall -Wcompat -Wno-incomplete-uni-patterns
 
 library
@@ -109,7 +98,6 @@ library
 -- 可执行程序与测试必须以 -threaded 链接：取消与超时依赖阻塞的网络调用能被中断。
 test-suite baize-core-test
   import: shared
-  default-extensions: DataKinds, KindSignatures
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
