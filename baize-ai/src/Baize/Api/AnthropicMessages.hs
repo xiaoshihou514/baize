@@ -118,7 +118,7 @@ sdkDefaultHeaders =
 -- 最终发往线上的请求头，优先级从低到高：SDK 的默认值、认证、客户端身份、适配器的默认值、
 -- 会话亲和、模型的请求头、Copilot 的动态请求头、请求的请求头，最后是 SDK 按请求体加的请求头。
 -- 『federatedToken』是联合认证此刻的访问令牌。
-requestHeaders :: AdapterContext -> ClientAuth -> [(Text, Text)] -> Maybe Text -> Maybe Text -> JsonObject -> [(Text, Text)]
+requestHeaders :: AdapterContext -> ClientAuth -> [(Text, Text)] -> Maybe (Text, Text) -> Maybe Text -> JsonObject -> [(Text, Text)]
 requestHeaders adapter auth dynamicHeaders sessionAffinity federatedToken body =
   appendOAuthBeta . fromMaybe [] . providerHeadersToRecord $
     map (Just . fromPairs) lower ++ [prHeaders options] ++ [Just (fromPairs bodyHeaders)]
@@ -391,10 +391,7 @@ recordThreadReply model compat oauth key thread params response = do
 data StopOutcome = StopDone !DoneReason | StopFailed !Text
 
 -- 一个开放的 Anthropic 块：内容下标与它的种类。流状态放在内容块之外，不会进入部分消息。
-data OpenBlock = OpenBlock
-  { obContentIndex :: !Int
-  , obKind :: !OpenKind
-  }
+data OpenBlock = OpenBlock !Int !OpenKind
 
 data OpenKind = OpenText | OpenThinking | OpenToolCall !ToolCallArgumentsStream
 
@@ -559,7 +556,7 @@ handleEvent model oauth currentTools state response event = case jsonLookup "typ
           StopDone done -> m {amRawStopReason = Just reason, amStopReason = doneReasonToStop done}
           StopFailed message -> m {amRawStopReason = Just reason, amStopReason = StopError, amErrorMessage = Just message}
       _ -> pure ()
-    usageCost <- readIORef (ssUsageCost state)
+    modelCost <- readIORef (ssUsageCost state)
     -- 只更新出现了的用量字段：代理在 message_delta 里省略 input_tokens 时保留 message_start 的值。
     let usageObject = object "usage" event
         update name current = fromMaybe current (usageObject >>= jsonLookup name >>= jsonInt)
@@ -582,7 +579,7 @@ handleEvent model oauth currentTools state response event = case jsonLookup "typ
           -- OpenRouter 在流式的 message_delta 用量里附带计费字段。
           Just accounting | openRouter -> usage {usageCost = applyOpenRouterReportedCost (usageCost usage) (openRouterAccounting accounting)}
           _ -> usage
-    adjustResponse response (\m -> m {amUsage = reported (withTotals usageCost (applyUsage (amUsage m)))})
+    adjustResponse response (\m -> m {amUsage = reported (withTotals modelCost (applyUsage (amUsage m)))})
   Just "message_stop" -> writeIORef (ssSawStop state) True
   _ -> pure ()
   where
