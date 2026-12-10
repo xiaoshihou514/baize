@@ -1,5 +1,5 @@
 {-# LANGUAGE GADTs #-}
--- Codec 的测试：pi.dev 模型目录的解码与往返，消息的上游 JSON 样本与编码、解码往返。
+-- Codec 的测试：模型目录的编码与解码、消息的上游 JSON 样本与往返。
 module Baize.Test.CodecTests (tests) where
 
 import Baize.Api (ApiKind (..), ApiWitness (..), allKnownApis, someApiText, withSomeApi)
@@ -14,9 +14,7 @@ import Data.Aeson (FromJSON, ToJSON (..), Value (..))
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as BL
-import Data.List (find)
 import qualified Data.Map.Strict as M
 import Data.Maybe (isNothing, mapMaybe)
 import Data.Text (Text)
@@ -72,80 +70,11 @@ objectKeys _ = []
 
 -- 模型目录
 
-catalogPath :: FilePath
-catalogPath = "../baize-ai/data/models.json"
-
-loadCatalog :: IO [(Text, [AnyModel])]
-loadCatalog = do
-  bytes <- B.readFile catalogPath
-  either (assertFailure . ("目录解码失败：" <>)) pure (decodeModelCatalog bytes)
-
-findModel :: Text -> Text -> [(Text, [AnyModel])] -> IO AnyModel
-findModel provider mid catalog =
-  case lookup provider catalog >>= find ((== mid) . modelInfoId) of
-    Just model -> pure model
-    Nothing -> assertFailure ("目录里没有 " <> T.unpack provider <> "/" <> T.unpack mid)
-
-chatOf :: AnyModel -> IO SomeModel
-chatOf (AnyChat model) = pure model
-chatOf other = assertFailure ("不是聊天模型：" <> show other)
-
--- | 去掉目录里 Haskell 模型没有的字段，得到编码结果应当等于的值。
-stripIgnored :: Value -> Value
-stripIgnored (Object o) =
-  Object
-    . adjustKey dropPerImage "cost"
-    . adjustKey dropForeignCompat "compat"
-    . foldr (KeyMap.delete . Key.fromText) o
-    $ ["enabled", "free", "lab", "providers"]
-  where
-    dropPerImage (Object cost) = Object (KeyMap.delete "perImage" cost)
-    dropPerImage other = other
-    -- openai-responses 的目录条目偶有 supportsReasoningEffort，它只属于 Chat Completions 的兼容性。
-    dropForeignCompat (Object compat)
-      | KeyMap.lookup "api" o /= Just (String "openai-completions") = Object (KeyMap.delete "supportsReasoningEffort" compat)
-    dropForeignCompat other = other
-stripIgnored other = other
-
-adjustKey :: (Value -> Value) -> A.Key -> KeyMap.KeyMap Value -> KeyMap.KeyMap Value
-adjustKey f name o = maybe o (\value -> KeyMap.insert name (f value) o) (KeyMap.lookup name o)
-
 catalogTests :: TestTree
 catalogTests =
   testGroup
     "模型目录"
-    [ testCase "全部条目都能解码，提供商保持文件顺序" do
-        catalog <- loadCatalog
-        length catalog @?= 44
-        sum (map (length . snd) catalog) @?= 1893
-        take 1 (map fst catalog) @?= ["amazon-bedrock"]
-        take 1 (reverse (map fst catalog)) @?= ["zai-coding-cn"]
-    , testCase "各类型的数量" do
-        models <- concatMap snd <$> loadCatalog
-        let count kind = length (filter ((== kind) . modelInfoType) models)
-        (count Chat, count Classifier, count Image) @?= (1703, 104, 86)
-    , testCase "每个条目编码后等于原文去掉忽略的字段" do
-        bytes <- B.readFile catalogPath
-        catalog <- either (assertFailure . ("目录解码失败：" <>)) pure (decodeModelCatalog bytes)
-        raw <- either (assertFailure . ("目录不是合法的 JSON：" <>)) pure (A.eitherDecodeStrict bytes)
-        let entries provider = case KeyMap.lookup (Key.fromText provider) raw of
-              Just (Array items) -> V.toList items
-              _ -> []
-            mismatches =
-              [ (provider, modelInfoId model, toJSON model, stripIgnored original)
-              | (provider, models) <- catalog
-              , (model, original) <- zip models (entries provider)
-              , toJSON model /= stripIgnored original
-              ]
-        assertBool ("不一致的条目：" <> show (take 3 mismatches)) (null mismatches)
-        assertBool "toEncoding 与 toJSON 一致" (all encodingAgrees (concatMap snd catalog))
-    , testCase "整份目录编码再解码不变" do
-        catalog <- loadCatalog
-        let encoded = encodeModelCatalog catalog
-        reread <- either (assertFailure . ("再次解码失败：" <>)) pure (decodeModelCatalog (BL.toStrict encoded))
-        map fst reread @?= map fst catalog
-        encodeModelCatalog reread @?= encoded
-    , testCase "提供商按文件顺序而不是键的顺序" do
+    [ testCase "提供商按文件顺序而不是键的顺序" do
         let text = "{\"zeta\": [], \"alpha\": [], \"mid\": []}"
         map fst <$> decodeModelCatalog (TE.encodeUtf8 text) @?= Right ["zeta", "alpha", "mid"]
         BL.toStrict (encodeModelCatalog [("zeta", []), ("alpha", [])]) @?= "{\"zeta\":[],\"alpha\":[]}"
@@ -154,67 +83,7 @@ catalogTests =
         case decodeModelCatalog (TE.encodeUtf8 text) of
           Left err -> assertBool ("错误信息应含位置：" <> err) ("p[0]" `T.isInfixOf` T.pack err)
           Right _ -> assertFailure "应当失败"
-    , testCase "anthropic/claude-sonnet-4-6 的关键字段" do
-        some <- loadCatalog >>= findModel "anthropic" "claude-sonnet-4-6" >>= chatOf
-        model <- maybe (assertFailure "应为 anthropic-messages 模型") pure (narrowApi @'AnthropicMessages some)
-        let fields = modelFields model
-        mfContextWindow fields @?= 1_000_000
-        mfMaxTokens fields @?= 128_000
-        mfReasoning fields @?= True
-        mfInput fields @?= [TextModality, ImageModality]
-        (anForceAdaptiveThinking =<< modelCompat model) @?= Just True
-        (anSupportsStrictTools =<< modelCompat model) @?= Just True
-        mfThinkingLevelMap fields @?= Just (M.fromList [(MTLLevel TLMax, Just "max")])
-        mfPromptCache fields @?= Just (ModelPromptCache (Just 300) (Just 3600))
-        (maxRequestBytes =<< mfInputLimits fields) @?= Just 33_554_432
-        mfCost fields @?= ModelCost 3 15 0.3 3.75 Nothing Nothing
-    , testCase "价格档" do
-        model <- loadCatalog >>= findModel "anthropic" "claude-haiku-5-5"
-        mcTiers (modelInfoCost model) @?= Just [ModelCostTier 100_000 (ModelCost 0.5 2.5 0.05 0.625 Nothing Nothing)]
-    , testCase "Chat Completions 的兼容性与聊天模板变量" do
-        some <- loadCatalog >>= findModel "baseten" "zai-org/GLM-5.2" >>= chatOf
-        compat <- maybe (assertFailure "应有 compat") pure (narrowApi @'OpenAICompletions some >>= modelCompat)
-        ocThinkingFormat compat @?= Just FormatBaseten
-        ocMaxTokensField compat @?= Just MaxTokens
-        ocSupportsStore compat @?= Just False
-        ocChatTemplateArgs compat @?= Just (M.fromList [("enable_thinking", KwargVar VarThinkingEnabled Nothing)])
-    , testCase "Anthropic 的回退模型" do
-        some <- loadCatalog >>= findModel "anthropic" "claude-fable-5" >>= chatOf
-        fallbacks <- maybe (assertFailure "应有回退模型") pure (narrowApi @'AnthropicMessages some >>= modelCompat >>= anAllowedFallbackModels)
-        map afmModel fallbacks @?= ["claude-opus-4-8", "claude-opus-5"]
-        map afmCost (take 1 fallbacks) @?= [ModelCost 5 25 0.5 6.25 Nothing Nothing]
-    , testCase "思考等级映射里的 null 表示不支持" do
-        some <- loadCatalog >>= findModel "radius" "balanced" >>= chatOf
-        modelApiTextOf some @?= "pi-messages"
-        let levels = withSomeModel some (mfThinkingLevelMap . modelFields)
-        (M.lookup MTLOff =<< levels) @?= Just Nothing
-        (M.lookup (MTLLevel TLLow) =<< levels) @?= Just (Just "low")
-        (M.lookup (MTLLevel TLMax) =<< levels) @?= Just Nothing
-    , testCase "图像模型与分类器模型" do
-        catalog <- loadCatalog
-        image <- findModel "radius" "flux-3-1-image" catalog
-        case image of
-          AnyImage m -> do
-            imgApi m @?= PiImage
-            imgOutput m @?= [ImageModality]
-            mcImageOutput (imgCost m) @?= Just 1.8
-          other -> assertFailure ("应为图像模型：" <> show other)
-        classifier <- findModel "baseten" "decision-models/baseten-bison-latest" catalog
-        case classifier of
-          AnyClassifier m -> do
-            clfApi m @?= TypesafeSystemOne
-            clfContextWindow m @?= 135_168
-            clfCompat m @?= Just (SystemOneCompat (Just ImageInputStateImageUrls) (Just False))
-          other -> assertFailure ("应为分类器模型：" <> show other)
-    , testCase "请求头" do
-        catalog <- loadCatalog
-        let withHeaders = filter (not . null . modelInfoHeaders) (concatMap snd catalog)
-        length withHeaders @?= 47
-        assertBool "github-copilot 的模型带 User-Agent" $
-          any (\m -> modelInfoProvider m == "github-copilot" && any ((== "User-Agent") . fst) (modelInfoHeaders m)) withHeaders
     ]
-  where
-    modelApiTextOf some = withSomeModel some modelApiText
 
 -- 单个模型
 

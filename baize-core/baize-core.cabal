@@ -1,21 +1,35 @@
 cabal-version: 2.4
 name: baize-core
-version: 0.1.0.0
+version: 0.1.0
 synopsis: 白泽（baize）的核心类型与纯逻辑：pi-ai 的 Haskell 迁移的基础层
-description: 白泽是 @earendil-works/pi-ai 的 Haskell 迁移。baize-core 放模型、消息、事件流、取消信号、流式 JSON 解析、转录回放、重试与溢出判定等不依赖网络的类型与逻辑。
+description: 白泽是 pi-ai 的 Haskell 迁移。baize-core 放模型、消息、事件流、取消信号、流式 JSON 解析、转录回放、重试与溢出判定等不依赖网络的类型与逻辑。
+category: Data
+homepage: https://github.com/xiaoshihou514/baize
+bug-reports: https://github.com/xiaoshihou514/baize/issues
 license: MIT
 license-file: LICENSE
 author: baize contributors
+maintainer: xiaoshihou <xiaoshihou@tutamail.com>
+tested-with: GHC ==9.12.4 || ==9.14.2
 build-type: Simple
+extra-doc-files: CHANGELOG.md
 extra-source-files:
     test/fixtures/json-schema-test-suite/**/*.json
     test/fixtures/json-schema-test-suite/LICENSE
+    test/fixtures/json-schema-test-suite/README.md
     test/fixtures/meta-schemas/*.json
+    test/fixtures/meta-schemas/README.md
+
+source-repository head
+  type: git
+  location: https://github.com/xiaoshihou514/baize.git
+  subdir: baize-core
 
 -- 所有包共用的语言设置。类型级的扩展（DataKinds、GADTs 等）按文件单独打开，
 -- 这样一眼能看出哪些模块依赖类型级编程。
 common shared
   default-language: GHC2021
+  build-depends: base >=4.20 && <5
   default-extensions:
       BangPatterns
     , BlockArguments
@@ -80,18 +94,17 @@ library
       Baize.Validation.Schema
       Baize.Validation.Uri
   build-depends:
-      base >=4.20 && <5
-    , aeson >=2.2
-    , async >=2.2
-    , bytestring
-    , containers
-    , scientific
-    , stm
-    , text >=2.0
-    , time
-    , regex-base
-    , regex-pcre-builtin
-    , vector
+      aeson >=2.2 && <2.4
+    , async >=2.2 && <2.3
+    , bytestring >=0.12 && <0.13
+    , containers >=0.6 && <0.8
+    , scientific >=0.3 && <0.4
+    , stm >=2.5 && <2.6
+    , text >=2.0 && <2.2
+    , time >=1.12 && <1.15
+    , regex-base >=0.94 && <0.95
+    , regex-pcre-builtin >=0.95 && <0.96
+    , vector >=0.13 && <0.14
 
 -- 可执行程序与测试必须以 -threaded 链接：取消与超时依赖阻塞的网络调用能被中断。
 test-suite baize-core-test
@@ -120,16 +133,15 @@ test-suite baize-core-test
       Baize.Test.TransformMessagesTests
       Baize.Test.ValidationTests
   build-depends:
-      base
-    , baize-core
-    , aeson
-    , bytestring
-    , containers
-    , QuickCheck
-    , tasty
-    , tasty-hunit
-    , tasty-quickcheck
-    , text
-    , time
-    , vector
+      baize-core
+    , aeson >=2.2 && <2.4
+    , bytestring >=0.12 && <0.13
+    , containers >=0.6 && <0.8
+    , QuickCheck >=2.14 && <2.20
+    , tasty >=1.4 && <1.6
+    , tasty-hunit >=0.10 && <0.11
+    , tasty-quickcheck >=0.10 && <0.12
+    , text >=2.0 && <2.2
+    , time >=1.12 && <1.15
+    , vector >=0.13 && <0.14
   ghc-options: -threaded -rtsopts "-with-rtsopts=-N4"

@@ -9,4 +9,5 @@ tests: True
 
 -- TLS 2.6 依赖这两个包；它们在此索引中仍限制 base <4.22。
 -- 只放宽这两个已知版本的 base 上界，兼容 GHC 9.14 自带的 base。
-allow-newer: serialise-0.2.6.1:base, cborg-0.2.10.0:base
+if impl(ghc == 9.14.*)
+  allow-newer: serialise-0.2.6.1:base, cborg-0.2.10.0:base

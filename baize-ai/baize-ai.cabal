@@ -1,16 +1,28 @@
 cabal-version: 2.4
 name: baize-ai
-version: 0.1.0.0
+version: 0.1.0
 synopsis: 白泽（baize）的网络层：提供商、认证、模型集合与各 API 适配器
 description: pi-ai 的 Haskell 迁移的网络层。包含 HTTP 传输、SSE 解码、认证解析与凭据存储、提供商与模型集合、各聊天/图像/分类 API 的适配器，以及内置提供商与模型目录。
+category: Network
+homepage: https://github.com/xiaoshihou514/baize
+bug-reports: https://github.com/xiaoshihou514/baize/issues
 license: MIT
 license-file: LICENSE
 author: baize contributors
+maintainer: xiaoshihou <xiaoshihou@tutamail.com>
+tested-with: GHC ==9.12.4 || ==9.14.2
 build-type: Simple
+extra-doc-files: CHANGELOG.md
 extra-source-files: data/models.json
+
+source-repository head
+  type: git
+  location: https://github.com/xiaoshihou514/baize.git
+  subdir: baize-ai
 
 common shared
   default-language: GHC2021
+  build-depends: base >=4.20 && <5
   default-extensions:
       BangPatterns
     , BlockArguments
@@ -176,42 +188,42 @@ library
       Baize.SessionResources
       Baize.Sse
   build-depends:
-      base >=4.20 && <5
-    , baize-core
-    , aeson >=2.2
-    , async >=2.2
-    , base64-bytestring
-    , bytestring
-    , case-insensitive
+      baize-core ^>=0.1.0
+    , aeson >=2.2 && <2.4
+    , async >=2.2 && <2.3
+    , base64-bytestring >=1.2 && <1.3
+    , bytestring >=0.12 && <0.13
+    , case-insensitive >=1.2 && <1.3
     , crypton >=2.1.9 && <3
-    , file-embed
-    , ram
-    , network
-    , network-uri
-    , process
-    , websockets
-    , wuss
-    , zstd
-    , containers
-    , directory
-    , filepath
-    , http-client >=0.7
-    , http-client-tls >=0.3.6
-    , http-types
-    , random
-    , stm
-    , text >=2.0
-    , time
-    , unix
+    -- 约束 TLS 链实际使用的证书库，避免回退到有已知缺陷的版本。
+    , crypton-x509 >=1.11.1 && <1.12
+    , crypton-x509-validation >=1.9.1 && <1.12
+    , file-embed >=0.0.15 && <0.1
+    , ram >=0.22 && <0.23
+    , network >=3.1 && <3.3
+    , network-uri >=2.6 && <2.7
+    , process >=1.6 && <1.7
+    , websockets >=0.12.7 && <0.14
+    , wuss >=2.0.2.6 && <2.1
+    , zstd >=0.1.3 && <0.2
+    , containers >=0.6 && <0.8
+    , directory >=1.3 && <1.4
+    , filepath >=1.4 && <1.6
+    , http-client >=0.7 && <0.8
+    , http-client-tls >=0.4 && <0.5
+    , http-types >=0.12 && <0.13
+    , random >=1.2 && <1.4
+    , stm >=2.5 && <2.6
+    , text >=2.0 && <2.2
+    , time >=1.12 && <1.15
+    , unix >=2.8 && <2.9
 
 -- 可执行程序与测试必须以 -threaded 链接：取消与超时依赖阻塞的网络调用能被中断。
 executable baize-ai
   import: shared
   hs-source-dirs: app
   main-is: Main.hs
-  build-depends:
-      base
-    , baize-ai
+  build-depends: baize-ai
   ghc-options: -threaded -rtsopts
 
 test-suite baize-ai-test
@@ -238,26 +250,25 @@ test-suite baize-ai-test
       Baize.Test.ProvidersTests
       Baize.Test.Support
   build-depends:
-      base
-    , baize-ai
-    , baize-core
-    , aeson
-    , async
-    , base64-bytestring
-    , bytestring
-    , case-insensitive
-    , containers
-    , directory
-    , filepath
-    , http-client
-    , http-types
-    , network
-    , stm
-    , tasty
-    , tasty-hunit
-    , text
-    , unix
-    , zstd
+      baize-ai
+    , baize-core ^>=0.1.0
+    , aeson >=2.2 && <2.4
+    , async >=2.2 && <2.3
+    , base64-bytestring >=1.2 && <1.3
+    , bytestring >=0.12 && <0.13
+    , case-insensitive >=1.2 && <1.3
+    , containers >=0.6 && <0.8
+    , directory >=1.3 && <1.4
+    , filepath >=1.4 && <1.6
+    , http-client >=0.7 && <0.8
+    , http-types >=0.12 && <0.13
+    , network >=3.1 && <3.3
+    , stm >=2.5 && <2.6
+    , tasty >=1.4 && <1.6
+    , tasty-hunit >=0.10 && <0.11
+    , text >=2.0 && <2.2
+    , unix >=2.8 && <2.9
+    , zstd >=0.1.3 && <0.2
   ghc-options: -threaded -rtsopts "-with-rtsopts=-N4"
 
 -- 未设置 BAIZE_LIVE_BASE_URL 时退出，不访问网络。
@@ -267,12 +278,11 @@ test-suite baize-ai-integration
   hs-source-dirs: integration
   main-is: Main.hs
   build-depends:
-      base
-    , baize-ai
-    , baize-core
-    , aeson
-    , network-uri
-    , tasty
-    , tasty-hunit
-    , text
+      baize-ai
+    , baize-core ^>=0.1.0
+    , aeson >=2.2 && <2.4
+    , network-uri >=2.6 && <2.7
+    , tasty >=1.4 && <1.6
+    , tasty-hunit >=0.10 && <0.11
+    , text >=2.0 && <2.2
   ghc-options: -threaded -rtsopts

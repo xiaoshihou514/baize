@@ -10,8 +10,12 @@ permissions:
 
 jobs:
   build:
-    name: 构建与测试
+    name: GHC ${{ matrix.ghc }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ghc: ["9.14.2", "9.12.4"]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,12 +24,25 @@ jobs:
       - uses: haskell-actions/setup@v2
         id: setup
         with:
-          ghc-version: "9.14.2"
+          ghc-version: ${{ matrix.ghc }}
           cabal-version: "3.18.2.0"
 
       - name: 生成构建计划
         run: |
           cabal update
+          cabal sdist all --output-directory="$PWD/dist-release/packages"
+          mkdir -p dist-release/source/{baize-core,baize-ai}
+          for package in baize-core baize-ai; do
+            tar -xzf "dist-release/packages/$package-"*.tar.gz --strip-components=1 -C "dist-release/source/$package"
+            (cd "dist-release/source/$package" && cabal check)
+          done
+          cp -r .github dist-release/source/
+          cd dist-release/source
+          if [[ '${{ matrix.ghc }}' == 9.14.* ]]; then
+            cp ../../cabal.project .
+          else
+            printf 'packages: baize-core baize-ai\ntests: True\n' > cabal.project
+          fi
           cabal build all --dry-run
 
       - name: 恢复依赖缓存
@@ -33,10 +50,11 @@ jobs:
         id: cache
         with:
           path: ${{ steps.setup.outputs.cabal-store }}
-          key: ${{ runner.os }}-${{ runner.arch }}-ghc-${{ steps.setup.outputs.ghc-version }}-${{ hashFiles('dist-newstyle/cache/plan.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ghc-${{ steps.setup.outputs.ghc-version }}-${{ hashFiles('dist-release/source/dist-newstyle/cache/plan.json') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-ghc-${{ steps.setup.outputs.ghc-version }}-
 
       - name: 构建依赖
+        working-directory: dist-release/source
         run: cabal build all --only-dependencies
 
       - name: 保存依赖缓存
@@ -47,25 +65,42 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: 构建（警告视为错误）
+        working-directory: dist-release/source
         run: cabal build all --ghc-options=-Werror
 
       - name: 验证类型安全反例不能通过编译
+        working-directory: dist-release/source
         run: bash .github/check-type-safety.sh
 
       - name: 测试
+        working-directory: dist-release/source
         env:
           BAIZE_LIVE_BASE_URL: ""
         run: cabal test all --ghc-options=-Werror --test-show-details=direct
 
+      - name: 构建 Haddock 文档
+        if: matrix.ghc == '9.14.2'
+        working-directory: dist-release/source
+        run: cabal haddock all
+
+      - name: 保存通过验证的 Hackage 源码包
+        if: github.event_name == 'push' && matrix.ghc == '9.14.2'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: baize-hackage-sdist
+          path: dist-release/packages/*.tar.gz
+          if-no-files-found: error
+
       - name: 定位本机反代测试程序
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && matrix.ghc == '9.14.2'
         id: live_binary
+        working-directory: dist-release/source
         run: |
           binary=$(cabal list-bin baize-ai:baize-ai-integration)
           printf 'path=%s\n' "$binary" >> "$GITHUB_OUTPUT"
 
       - name: 保存可下载的在线测试程序
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && matrix.ghc == '9.14.2'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: baize-ai-integration-linux-x64
