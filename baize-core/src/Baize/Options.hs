@@ -52,6 +52,7 @@ module Baize.Options
   , GoogleInteractionsExtra (..)
   , MistralToolChoice (..)
   , MistralReasoningEffort (..)
+  , MistralPromptMode (..)
   , MistralExtra (..)
   , BedrockThinkingDisplay (..)
   , BedrockExtra (..)
@@ -427,14 +428,13 @@ data GoogleInteractionsExtra = GoogleInteractionsExtra
 data MistralToolChoice = MistralAuto | MistralNone | MistralAny | MistralRequired | MistralFunction !Text
   deriving (Eq, Ord, Show)
 
--- | Mistral 的推理努力等级。
+-- | Mistral 的推理努力等级，即线格式的 none、low、medium、high、max。
 data MistralReasoningEffort
   = MistralEffortNone
-  | MistralEffortMinimal
   | MistralEffortLow
   | MistralEffortMedium
   | MistralEffortHigh
-  | MistralEffortXhigh
+  | MistralEffortMax
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Mistral Conversations 的专属选项。

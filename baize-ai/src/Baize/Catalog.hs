@@ -4,17 +4,18 @@
 -- 内置模型目录：编译时嵌入的 pi.dev 目录 data/models.json，对应上游 models.generated.ts、
 -- providers/all.ts 的静态读取函数、model-catalog.ts 的按类型展开与 image-models.ts 的兼容读取。
 --
--- 目录在第一次使用时解码一次。解码失败不会被悄悄吞掉：『decodeBuiltinCatalog』给出错误，
--- 测试检查它；注册内置提供商时（见 Baize.Providers.All）解码失败抛出 ModelsError model_source。
--- 只有这里的纯读取函数在解码失败时返回空列表。
+-- 目录在第一次使用时解码一次。解码失败是构建产物的问题，不是运行时的条件：『decodeBuiltinCatalog』
+-- 给出错误，测试检查它；运行时读取目录遇到它就以 ModelsError model_source 失败，而不是悄悄给出空目录。
 --
 -- 与上游的差异：上游的读取函数按提供商与模型 id 的字面量类型给出具体的 API 类型；这里用
 -- 『getBuiltinModelOf』在运行时收窄到调用方指定的 API，对不上时返回 Nothing。
 module Baize.Catalog
   ( -- * 整份目录
-    builtinCatalogBytes
-  , decodeBuiltinCatalog
+    decodeBuiltinCatalog
   , builtinCatalog
+  , builtinCatalogProviders
+  , builtinModelsOf
+  , builtinChatModelsOf
   , getBuiltinProviders
     -- * 按提供商读取
   , getAllBuiltinModels
@@ -37,27 +38,45 @@ module Baize.Catalog
 
 import Baize.Api (KnownApi)
 import Baize.Codec (decodeModelCatalog)
+import Baize.Errors (ModelsErrorCode (..), modelsError)
 import Baize.Models (ModelKind (..))
 import Baize.Types
+import Control.Exception (throw)
 import Data.ByteString (ByteString)
 import Data.FileEmbed (embedFile, makeRelativeToProject)
 import Data.List (find)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
+import qualified Data.Text as T
 
--- | 嵌入的目录原文。
-builtinCatalogBytes :: ByteString
-builtinCatalogBytes = $(makeRelativeToProject "data/models.json" >>= embedFile)
+-- 嵌入的目录字节。
+catalogBytes :: ByteString
+catalogBytes = $(makeRelativeToProject "data/models.json" >>= embedFile)
 
 -- | 解码嵌入的目录：提供商按文件顺序，每个提供商的模型按数组顺序。失败时给出出错的位置。
 decodeBuiltinCatalog :: Either String [(Text, [AnyModel])]
-decodeBuiltinCatalog = decodeModelCatalog builtinCatalogBytes
+decodeBuiltinCatalog = decodeModelCatalog catalogBytes
 {-# NOINLINE decodeBuiltinCatalog #-}
 
--- | 解码后的目录；解码失败时为空（失败由『decodeBuiltinCatalog』报告）。
+-- | 整份内置目录：按文件里的顺序给出提供商与它的各类型模型。解码失败时求值抛出 ModelsError model_source。
 builtinCatalog :: [(Text, [AnyModel])]
-builtinCatalog = either (const []) id decodeBuiltinCatalog
+builtinCatalog = case decodeBuiltinCatalog of
+  Right catalog -> catalog
+  Left err -> throw (modelsError ErrModelSource ("Built-in model catalog is invalid: " <> T.pack err))
+{-# NOINLINE builtinCatalog #-}
+
+-- | 目录里的提供商 id，按文件顺序。
+builtinCatalogProviders :: [Text]
+builtinCatalogProviders = map fst builtinCatalog
+
+-- | 一个提供商的全部内置条目，按文件顺序；没有这个提供商时为空。
+builtinModelsOf :: Text -> [AnyModel]
+builtinModelsOf providerId = maybe [] id (lookup providerId builtinCatalog)
+
+-- | 一个提供商的内置聊天模型，按文件顺序。
+builtinChatModelsOf :: Text -> [SomeModel]
+builtinChatModelsOf providerId = [model | AnyChat model <- builtinModelsOf providerId]
 
 -- 一个提供商展开后的三种模型。
 data ProviderCatalog = ProviderCatalog [SomeModel] [ImageModel] [ClassifierModel]
@@ -73,7 +92,7 @@ catalogIndex =
 
 -- | 目录里的提供商 id，按目录顺序。只有动态目录的提供商（例如自定义的 Radius 网关）不在其中。
 getBuiltinProviders :: [Text]
-getBuiltinProviders = map fst builtinCatalog
+getBuiltinProviders = builtinCatalogProviders
 
 -- 取出某一种模型。
 ofKind :: ModelKind m -> AnyModel -> Maybe m
