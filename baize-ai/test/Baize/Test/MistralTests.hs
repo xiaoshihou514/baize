@@ -427,9 +427,7 @@ transportTests =
         amStopReason message @?= StopStop
         amContent message @?= [AText (TextContent "héllo 🌍" Nothing)]
     , testCase "请求头覆盖不区分大小写，可以显式抑制亲和键" do
-        let model = case largeModel of
-              KnownModel witness compat fields -> KnownModel witness compat fields {mfHeaders = [("Authorization", "Bearer model-key"), ("X-Affinity", "model-affinity")]}
-              other -> other
+        let model = mapModelFields (\fields -> fields {mfHeaders = [("Authorization", "Bearer model-key"), ("X-Affinity", "model-affinity")]}) largeModel
             mkOptions fetch =
               let base = withFetch "request-key" fetch
                in base
@@ -512,9 +510,7 @@ toolSchemaTests =
   testGroup
     "工具 schema"
     [ testCase "模型开启严格模式时，要求严格采样的工具以严格形式发送" do
-        let model = case mistralModel "mistral-medium-latest" True (Just noneHighLevels) of
-              KnownModel witness _ fields -> KnownModel witness (Just (MistralConversationsCompat Nothing (Just True))) fields
-              other -> other
+        let model = setModelCompat (Just (MistralConversationsCompat Nothing (Just True))) (mistralModel "mistral-medium-latest" True (Just noneHighLevels))
             tool = Tool "inspect_schema" "Inspect the schema" nestedParameters (Just (JsonSchemaStrict StrictRequire))
         wire <- toolsOf model tool
         case wire of
@@ -617,9 +613,7 @@ systemMessageTests =
     ]
   where
     requestWith supports = do
-      let model = case largeModel of
-            KnownModel witness _ fields -> KnownModel witness (Just (MistralConversationsCompat supports Nothing)) fields
-            other -> other
+      let model = setModelCompat (Just (MistralConversationsCompat supports Nothing)) largeModel
           update = SystemMessage (SystemText "") [("rules", Just "be terse")] [] [] 3
           context =
             normalizeContext

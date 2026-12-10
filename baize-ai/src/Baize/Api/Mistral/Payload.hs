@@ -251,7 +251,9 @@ remapAll :: [(Text, Text)] -> JsonObject -> JsonObject
 remapAll renames object = foldl (\acc (source, target) -> remap source target acc) object renames
 
 adjustKey :: Text -> (JsonValue -> JsonValue) -> JsonObject -> JsonObject
-adjustKey key f = KeyMap.adjust f (Key.fromText key)
+adjustKey key f object = case KeyMap.lookup (Key.fromText key) object of
+  Just value -> KeyMap.insert (Key.fromText key) (f value) object
+  Nothing -> object
 
 overObject :: (JsonObject -> JsonObject) -> JsonValue -> JsonValue
 overObject f = \case
