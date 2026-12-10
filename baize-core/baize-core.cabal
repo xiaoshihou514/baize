@@ -1,0 +1,108 @@
+cabal-version: 2.4
+name: baize-core
+version: 0.1.0.0
+synopsis: 白泽（baize）的核心类型与纯逻辑：pi-ai 的 Haskell 迁移的基础层
+description: 白泽是 @earendil-works/pi-ai 的 Haskell 迁移。baize-core 放模型、消息、事件流、取消信号、流式 JSON 解析、转录回放、重试与溢出判定等不依赖网络的类型与逻辑。
+license: MIT
+license-file: LICENSE
+author: baize contributors
+build-type: Simple
+
+-- 所有包共用的语言设置。类型级的扩展（DataKinds、GADTs 等）按文件单独打开，
+-- 这样一眼能看出哪些模块依赖类型级编程。
+common shared
+  default-language: GHC2021
+  default-extensions:
+      BangPatterns
+    , BlockArguments
+    , DeriveFoldable
+    , DeriveFunctor
+    , DeriveGeneric
+    , DeriveTraversable
+    , LambdaCase
+    , MultiWayIf
+    , NumericUnderscores
+    , OverloadedStrings
+    , RecordWildCards
+    , ScopedTypeVariables
+    , TupleSections
+    , TypeApplications
+  ghc-options: -Wall -Wcompat -Wno-incomplete-uni-patterns
+
+library
+  import: shared
+  hs-source-dirs: src
+  exposed-modules:
+      Baize.Abort
+      Baize.Api
+      Baize.Compat
+      Baize.Diagnostic
+      Baize.Empty
+      Baize.Errors
+      Baize.EventStream
+      Baize.Fetch
+      Baize.Identity
+      Baize.Json
+      Baize.ModelSchema
+      Baize.Options
+      Baize.Response
+      Baize.Text
+      Baize.TransformMessages
+      Baize.Transcript
+      Baize.Cost
+      Baize.Thinking
+      Baize.Estimate
+      Baize.Headers
+      Baize.SimpleOptions
+      Baize.StreamingJson
+      Baize.Telemetry
+      Baize.Time
+      Baize.Types
+  build-depends:
+      base >=4.20 && <5
+    , aeson >=2.2
+    , async >=2.2
+    , bytestring
+    , containers
+    , scientific
+    , stm
+    , text >=2.0
+    , time
+    , clock
+    , vector
+
+-- 可执行程序与测试必须以 -threaded 链接：取消与超时依赖阻塞的网络调用能被中断。
+test-suite baize-core-test
+  import: shared
+  default-extensions: DataKinds, KindSignatures
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  other-modules:
+      Baize.Test.AbortTests
+      Baize.Test.CostTests
+      Baize.Test.EstimateTests
+      Baize.Test.EventStreamTests
+      Baize.Test.HeadersTests
+      Baize.Test.IdentityTests
+      Baize.Test.JsonParseTests
+      Baize.Test.SimpleOptionsTests
+      Baize.Test.StreamingJsonTests
+      Baize.Test.ThinkingTests
+      Baize.Test.TranscriptTests
+      Baize.Test.TransformMessagesTests
+  build-depends:
+      base
+    , baize-core
+    , aeson
+    , async
+    , bytestring
+    , containers
+    , QuickCheck
+    , stm
+    , tasty
+    , tasty-hunit
+    , tasty-quickcheck
+    , text
+    , time
+  ghc-options: -threaded -rtsopts "-with-rtsopts=-N4"

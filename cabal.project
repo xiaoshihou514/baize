@@ -1,0 +1,6 @@
+packages: baize-core/
+
+index-state: 2026-12-09T21:42:38Z
+
+package *
+  tests: True
