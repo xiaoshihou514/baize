@@ -32,6 +32,10 @@ library
       Baize.Adapter
       Baize.Api.AnthropicMessages
       Baize.Api.AzureOpenAIResponses
+      Baize.Api.Bedrock.Config
+      Baize.Api.Bedrock.EventStream
+      Baize.Api.Bedrock.Request
+      Baize.Api.Bedrock.SigV4
       Baize.Api.BedrockConverseStream
       Baize.Api.CloudflareWorkersAISystemOne
       Baize.Api.GoogleGenerativeAI
