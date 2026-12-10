@@ -38,6 +38,9 @@ library
       Baize.Api.GoogleInteractions
       Baize.Api.GoogleVertex
       Baize.Api.LlamaCppClassify
+      Baize.Api.Mistral.Payload
+      Baize.Api.Mistral.Stream
+      Baize.Api.Mistral.ToolCallId
       Baize.Api.MistralConversations
       Baize.Api.OpenAICodexResponses
       Baize.Api.OpenAICompletions
