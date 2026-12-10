@@ -259,3 +259,20 @@ test-suite baize-ai-test
     , unix
     , zstd
   ghc-options: -threaded -rtsopts "-with-rtsopts=-N4"
+
+-- 未设置 BAIZE_LIVE_BASE_URL 时退出，不访问网络。
+test-suite baize-ai-integration
+  import: shared
+  type: exitcode-stdio-1.0
+  hs-source-dirs: integration
+  main-is: Main.hs
+  build-depends:
+      base
+    , baize-ai
+    , baize-core
+    , aeson
+    , network-uri
+    , tasty
+    , tasty-hunit
+    , text
+  ghc-options: -threaded -rtsopts

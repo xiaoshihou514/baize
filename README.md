@@ -91,14 +91,27 @@ main = do
 
 ## 测试
 
-`cabal test all` 运行两套测试，都不访问网络，HTTP 由注入的假传输回放：
+`cabal test all` 默认运行以下两套离线测试，HTTP 由注入的假传输回放；在线套件没有显式配置时直接跳过。
 
 | 套件 | 数量 | 内容 |
 | --- | --- | --- |
 | `baize-core-test` | 875 | 上游纯逻辑测试的移植，加上 JSON Schema 校验器对 draft-07 官方测试集的检查 |
 | `baize-ai-test` | 954 | 上游各适配器、提供商、认证、OAuth 与 CLI 测试的移植，加上整份内置目录的不变量 |
 
-上游测试里需要真实 API 密钥的在线用例没有移植。连续集成在 GHC 9.14.2 上将警告视为错误，并运行全部测试；另检查越过流阶段、构造无名自定义模型的用法不能通过编译。
+连续集成在 GHC 9.14.2 上将警告视为错误，并运行离线测试；另检查越过流阶段、构造无名自定义模型的用法不能通过编译。
+
+### 在线集成测试
+
+`baize-ai-integration` 移植了上游的流式回复与用量、工具调用及结果回传、请求取消等场景。它默认跳过，不访问网络；只有显式设置 `BAIZE_LIVE_BASE_URL` 才发送短请求。以下命令使用本机反代，顺序运行用例：
+
+```bash
+BAIZE_LIVE_BASE_URL=http://127.0.0.1:10100 \
+  cabal test baize-ai-integration --test-show-details=direct --test-options='--num-threads=1'
+```
+
+默认用 Anthropic Messages 请求 `anthropic/claude-haiku-5-5`，用 OpenAI Responses 请求 `gpt-5.6-luna`。可用 `BAIZE_LIVE_ANTHROPIC_MODEL`、`BAIZE_LIVE_OPENAI_MODEL` 指定其它标识；把 `BAIZE_LIVE_OPENAI_API` 设为 `completions` 可改测 Chat Completions。若两个协议的反代地址不同，可分别设置 `BAIZE_LIVE_ANTHROPIC_BASE_URL` 和 `BAIZE_LIVE_OPENAI_BASE_URL`；地址末尾可有可无 `/v1`。
+
+只在反代需要认证时设置 `BAIZE_LIVE_ANTHROPIC_API_KEY`、`BAIZE_LIVE_OPENAI_API_KEY`。套件不读取常用密钥环境变量或 `auth.json`；未提供专用密钥时使用测试占位值。在线请求可能计费，不包含大上下文、缓存预热或第三方登录用例。
 
 ## 许可证
 
