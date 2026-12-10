@@ -38,6 +38,10 @@ library
       Baize.Api.Bedrock.SigV4
       Baize.Api.BedrockConverseStream
       Baize.Api.CloudflareWorkersAISystemOne
+      Baize.Api.Google.GenerateContent
+      Baize.Api.Google.InteractionsErrors
+      Baize.Api.Google.Shared
+      Baize.Api.Google.VertexCredentials
       Baize.Api.GoogleGenerativeAI
       Baize.Api.GoogleInteractions
       Baize.Api.GoogleVertex
