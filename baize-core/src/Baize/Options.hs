@@ -324,8 +324,8 @@ data ResponsesToolChoice
 data ReasoningSummary = SummaryAuto | SummaryDetailed | SummaryConcise
   deriving (Eq, Ord, Show, Enum, Bounded)
 
--- | 服务层级。
-data ServiceTier = TierAuto | TierDefault | TierFlex | TierPriority
+-- | 服务层级。TierScale 与 TierFast 加在末尾，保持已有构造子的枚举顺序。
+data ServiceTier = TierAuto | TierDefault | TierFlex | TierPriority | TierScale | TierFast
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | OpenAI Responses 的专属选项。

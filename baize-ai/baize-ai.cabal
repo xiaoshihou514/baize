@@ -43,6 +43,10 @@ library
       Baize.Api.OpenAICompletions
       Baize.Api.OpenAIDecisions
       Baize.Api.OpenAIResponses
+      Baize.Api.OpenAIResponses.Client
+      Baize.Api.OpenAIResponses.Convert
+      Baize.Api.OpenAIResponses.Shared
+      Baize.Api.OpenAIResponses.Stream
       Baize.Api.OpenRouterChatImages
       Baize.Api.OpenRouterImages
       Baize.Api.PiDecision
