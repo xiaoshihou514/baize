@@ -390,11 +390,11 @@ getOpenAICodexWebSocketDebugStats sessionId = Map.lookup sessionId <$> readIORef
 resetOpenAICodexWebSocketDebugStats :: Maybe Text -> IO ()
 resetOpenAICodexWebSocketDebugStats = \case
   Just sessionId -> do
-    modifyIORef' (stStats codexState) (Map.delete sessionId)
-    modifyIORef' (stFallback codexState) (Set.delete sessionId)
+    atomicModifyIORef' (stStats codexState) (\table -> (Map.delete sessionId table, ()))
+    atomicModifyIORef' (stFallback codexState) (\sessions -> (Set.delete sessionId sessions, ()))
   Nothing -> do
-    writeIORef (stStats codexState) Map.empty
-    writeIORef (stFallback codexState) Set.empty
+    atomicWriteIORef (stStats codexState) Map.empty
+    atomicWriteIORef (stFallback codexState) Set.empty
 
 -- | 关闭一个会话（Nothing 时全部会话）缓存的连接。会话结束时自动调用。
 closeOpenAICodexWebSocketSessions :: Maybe Text -> IO ()
@@ -434,7 +434,7 @@ recordWebSocketFailure :: Maybe Text -> Text -> IO ()
 recordWebSocketFailure sessionId message = case sessionId of
   Nothing -> pure ()
   Just session -> do
-    modifyIORef' (stFallback codexState) (Set.insert session)
+    atomicModifyIORef' (stFallback codexState) (\sessions -> (Set.insert session sessions, ()))
     modifyDebugStats session $ \s ->
       s
         { statsWebsocketFailures = statsWebsocketFailures s + 1
