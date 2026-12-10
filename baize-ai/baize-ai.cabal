@@ -29,6 +29,7 @@ library
   import: shared
   hs-source-dirs: src
   exposed-modules:
+      Baize.AI
       Baize.Adapter
       Baize.Api.Anthropic.Federation
       Baize.Api.Anthropic.Request
@@ -84,12 +85,15 @@ library
       Baize.Api.TypesafeSystemOne
       Baize.Auth
       Baize.Auth.Types
+      Baize.CacheWarming
       Baize.Catalog
+      Baize.EnvApiKeys
       Baize.ErrorBody
       Baize.Faux
       Baize.Http
       Baize.Http.Status
       Baize.LazyStream
+      Baize.LegacyApiAliases
       Baize.Models
       Baize.OAuth.Anthropic
       Baize.OAuth.Browser
@@ -114,6 +118,57 @@ library
       Baize.Provider
       Baize.ProviderEnv
       Baize.ProviderRetry
+      Baize.Providers.All
+      Baize.Providers.AmazonBedrock
+      Baize.Providers.AntLing
+      Baize.Providers.Anthropic
+      Baize.Providers.Azure
+      Baize.Providers.Baseten
+      Baize.Providers.Cerebras
+      Baize.Providers.CloudflareAIGateway
+      Baize.Providers.CloudflareAuth
+      Baize.Providers.CloudflareStream
+      Baize.Providers.CloudflareWorkersAI
+      Baize.Providers.Common
+      Baize.Providers.DeepSeek
+      Baize.Providers.Fireworks
+      Baize.Providers.GithubCopilot
+      Baize.Providers.Google
+      Baize.Providers.GoogleAiUltra
+      Baize.Providers.GoogleVertex
+      Baize.Providers.Groq
+      Baize.Providers.HuggingFace
+      Baize.Providers.KimiCoding
+      Baize.Providers.Meta
+      Baize.Providers.MiniMax
+      Baize.Providers.MiniMaxCn
+      Baize.Providers.Mistral
+      Baize.Providers.MoonshotAI
+      Baize.Providers.MoonshotAICn
+      Baize.Providers.Nvidia
+      Baize.Providers.OpenAI
+      Baize.Providers.OpenAICodex
+      Baize.Providers.OpenCode
+      Baize.Providers.OpenCodeGo
+      Baize.Providers.OpenCodeHeaders
+      Baize.Providers.OpenRouter
+      Baize.Providers.OpenRouterApi
+      Baize.Providers.QwenTokenPlan
+      Baize.Providers.QwenTokenPlanCn
+      Baize.Providers.QwenTokenPlanIndividual
+      Baize.Providers.QwenTokenPlanIndividualCn
+      Baize.Providers.Radius
+      Baize.Providers.RadiusConfig
+      Baize.Providers.Together
+      Baize.Providers.Typesafe
+      Baize.Providers.VercelAIGateway
+      Baize.Providers.XAI
+      Baize.Providers.Xiaomi
+      Baize.Providers.XiaomiTokenPlanAms
+      Baize.Providers.XiaomiTokenPlanCn
+      Baize.Providers.XiaomiTokenPlanSgp
+      Baize.Providers.Zai
+      Baize.Providers.ZaiCodingCn
       Baize.RequestTelemetry
       Baize.Results
       Baize.SessionResources
