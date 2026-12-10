@@ -61,14 +61,24 @@ library
       Baize.LazyStream
       Baize.Models
       Baize.OAuth.Anthropic
+      Baize.OAuth.Browser
+      Baize.OAuth.CallbackServer
+      Baize.OAuth.DeviceCode
       Baize.OAuth.GithubCopilot
       Baize.OAuth.GoogleAiUltra
       Baize.OAuth.KimiCoding
+      Baize.OAuth.Loopback
+      Baize.OAuth.ManualInput
       Baize.OAuth.Meta
       Baize.OAuth.OpenAIChatGPT
       Baize.OAuth.OpenAICodex
       Baize.OAuth.OpenRouter
+      Baize.OAuth.Page
+      Baize.OAuth.Pkce
       Baize.OAuth.Radius
+      Baize.OAuth.Runtime
+      Baize.OAuth.TrustedUrl
+      Baize.OAuth.Url
       Baize.OAuth.XAI
       Baize.Provider
       Baize.ProviderEnv
@@ -132,8 +142,13 @@ test-suite baize-ai-test
     , baize-core
     , aeson
     , async
+    , base64-bytestring
     , bytestring
+    , case-insensitive
     , containers
+    , http-client
+    , http-types
+    , network
     , tasty
     , tasty-hunit
     , text
