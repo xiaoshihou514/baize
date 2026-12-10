@@ -19,6 +19,7 @@ module Baize.Providers.RadiusConfig
   ) where
 
 import Baize.Abort (AbortSignal)
+import Baize.Api (ApiKind (..))
 import Baize.Auth.Types (OAuthCredential (..))
 import Baize.Codec ()
 import Baize.Errors (failWith)
@@ -88,7 +89,7 @@ isImageEntry object =
 
 -- 只保留认识的模态 text 与 image。
 sanitizeModalities :: A.Key -> JsonObject -> JsonObject
-sanitizeModalities key = KeyMap.adjust keep key
+sanitizeModalities key object = maybe object (\value -> KeyMap.insert key (keep value) object) (KeyMap.lookup key object)
   where
     keep = \case
       A.Array values -> A.toJSON [value | value <- toList values, value `elem` [A.String "text", A.String "image"]]

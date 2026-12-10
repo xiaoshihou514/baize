@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE GADTs #-}
 
 -- 提示缓存预热的策略，对应上游 cache-warming.ts：何时该刷新、一个请求能否重放、刷新是否划算。
 -- 调度归宿主程序；这里只给出数字与判断。
