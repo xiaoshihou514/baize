@@ -32,6 +32,7 @@ library
       Baize.Adapter
       Baize.Api.AnthropicMessages
       Baize.Api.AzureOpenAIResponses
+      Baize.Api.AzureOpenAIResponses.Config
       Baize.Api.Bedrock.Config
       Baize.Api.Bedrock.EventStream
       Baize.Api.Bedrock.Request
@@ -51,6 +52,7 @@ library
       Baize.Api.Mistral.ToolCallId
       Baize.Api.MistralConversations
       Baize.Api.OpenAICodexResponses
+      Baize.Api.OpenAICodexResponses.WebSocket
       Baize.Api.OpenAICompletions
       Baize.Api.OpenAICompletions.Compat
       Baize.Api.OpenAICompletions.Messages
@@ -59,6 +61,10 @@ library
       Baize.Api.OpenAICompletions.Reasoning
       Baize.Api.OpenAIDecisions
       Baize.Api.OpenAIResponses
+      Baize.Api.OpenAIResponses.Client
+      Baize.Api.OpenAIResponses.Convert
+      Baize.Api.OpenAIResponses.Shared
+      Baize.Api.OpenAIResponses.Stream
       Baize.Api.OpenRouterChatImages
       Baize.Api.OpenRouterImages
       Baize.Api.PiDecision
@@ -172,6 +178,7 @@ test-suite baize-ai-test
     , http-client
     , http-types
     , network
+    , stm
     , tasty
     , tasty-hunit
     , text
