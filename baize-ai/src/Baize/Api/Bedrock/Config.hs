@@ -43,7 +43,7 @@ import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
 import Data.Char (isAsciiLower, isDigit)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
@@ -141,7 +141,7 @@ resolveClientConfig ambient modelId baseUrl env region profile bearerToken apiKe
       -- 只在没有配置区域与环境档案时钉住标准端点，自定义端点（VPC、代理）总是原样使用（#3402）。
       useExplicitEndpoint = case endpointRegion of
         Nothing -> True
-        Just _ -> not (isJust configured) && not hasAmbientProfile
+        Just _ -> isNothing configured && not hasAmbientProfile
       -- 区域：ARN 里的区域 > 显式配置 > 钉住的端点的区域 > 没有环境档案时的 us-east-1。
       resolvedRegion =
         arnRegion modelId
@@ -190,10 +190,10 @@ type IniSections = Map.Map Text (Map.Map Text Text)
 
 -- | 解析 AWS 的 INI 配置文件。注释行以 # 或 ; 开头；缩进的子设置当作普通键。
 parseIni :: Text -> IniSections
-parseIni = snd . foldl step (Nothing, Map.empty) . T.lines
+parseIni = snd . foldl' step (Nothing, Map.empty) . T.lines
   where
     step (section, sections) rawLine
-      | T.null line || T.head line `elem` ("#;" :: String) = (section, sections)
+      | T.null line || "#" `T.isPrefixOf` line || ";" `T.isPrefixOf` line = (section, sections)
       | Just inner <- T.stripPrefix "[" line >>= T.stripSuffix "]" =
           let name = T.unwords (T.words inner) in (Just name, Map.insertWith (\_ old -> old) name Map.empty sections)
       | Just name <- section

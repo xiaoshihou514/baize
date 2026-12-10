@@ -52,6 +52,7 @@ import Baize.Text (getSystemMessageText)
 import Baize.Time (nowMillis)
 import Baize.Transcript (collapseSystemMessages, getCurrentTools, getInitialSystemMessage)
 import Baize.Types
+import Control.Applicative ((<|>))
 import Control.Exception
 import Control.Monad (unless, when)
 import qualified Data.Aeson as A
@@ -166,7 +167,6 @@ failureDiagnosticDetails e fallbackRequestId =
       Just code | "Exception" `T.isSuffixOf` code -> normalizeDiagnosticValue (Just code)
       _ -> Nothing
     requestIdOf = service >>= bseRequestId
-    a <|> b = maybe b Just a
 
 -- 从非 2xx 响应构造服务异常，与 SDK 的 REST JSON 错误解析相同：错误码取 x-amzn-errortype，
 -- 其次响应体的 __type 或 code；消息取响应体的 message。没有消息时给出状态与响应体。
@@ -185,14 +185,13 @@ serviceErrorFromHttp statusError =
       Right (A.Object object) -> Just object
       _ -> Nothing
     bodyField name = bodyObject >>= jsonLookup name >>= jsonText
-    code = fmap sanitizeErrorCode (lookup "x-amzn-errortype" headers `orElse` bodyField "__type" `orElse` bodyField "code" `orElse` bodyField "Code")
-    message = case bodyField "message" `orElse` bodyField "Message" of
+    code = sanitizeErrorCode <$> (lookup "x-amzn-errortype" headers <|> bodyField "__type" <|> bodyField "code" <|> bodyField "Code")
+    message = case bodyField "message" <|> bodyField "Message" of
       Just text -> text
       Nothing
         | T.null body -> "UnknownError"
         | otherwise -> T.pack (show (httpErrorStatus statusError)) <> ": " <> truncateErrorText body maxProviderErrorBodyChars
-    requestId = lookup "x-amzn-requestid" headers `orElse` lookup "x-amzn-request-id" headers `orElse` lookup "x-amz-request-id" headers
-    orElse a b = maybe b Just a
+    requestId = lookup "x-amzn-requestid" headers <|> lookup "x-amzn-request-id" headers <|> lookup "x-amz-request-id" headers
 
 -- 错误码的规整，与 SDK 的 sanitizeErrorCode 相同：去掉逗号与冒号之后的部分，取 # 之后的部分。
 sanitizeErrorCode :: Text -> Text
@@ -219,8 +218,8 @@ isReservedHeader name = "x-amz-" `T.isPrefixOf` lower || lower `elem` ["authoriz
   where
     lower = T.toLower name
 
--- 已解析的认证：Bearer 令牌或签名用的凭据与区域。
-data ResolvedAuth = BearerToken Text | SigV4 AwsCredentials Text
+-- 已解析的认证：Bearer 令牌或签名用的凭据。
+data AuthScheme = BearerToken Text | SigV4 AwsCredentials
 
 -- | 以 Bedrock 的完整选项流式请求。
 streamBedrock :: Model 'BedrockConverseStream -> TranscriptContext -> ApiStreamOptions 'BedrockConverseStream -> IO (EventStream 'Pending)
@@ -257,9 +256,9 @@ streamBedrockWith ambient model context options =
       config <-
         resolveClientConfig ambient (modelIdOf model) (modelBaseUrlOf model) env (beRegion extra) (beProfile extra) (beBearerToken extra) (prApiKey base)
       forceCache <- (== Just "1") <$> scopedEnvValue ambient env "AWS_BEDROCK_FORCE_CACHE"
-      region <- configuredRegion ambient env (beRegion extra)
+      configured <- configuredRegion ambient env (beRegion extra)
       let modelId = T.toLower (modelIdOf model)
-          govCloud = maybe False (("us-gov-" `T.isPrefixOf`) . T.toLower) region || "us-gov." `T.isPrefixOf` modelId || "arn:aws-us-gov:" `T.isPrefixOf` modelId
+          govCloud = maybe False (("us-gov-" `T.isPrefixOf`) . T.toLower) configured || "us-gov." `T.isPrefixOf` modelId || "arn:aws-us-gov:" `T.isPrefixOf` modelId
       retention <- fromMaybe CacheShort <$> resolveCacheRetention (streamCacheRetention options) env Nothing
       timestamp <- nowMillis
       let caching = supportsPromptCaching model forceCache
@@ -273,16 +272,16 @@ streamBedrockWith ambient model context options =
           tools = getCurrentTools messages
       convertedMessages <- either failWith pure (convertMessages model retention caching timestamp messages)
       authRef <- newIORef Nothing
+      -- 区域与凭据在第一次发送时才解析（SDK 也是在 send 里解析的），所以 onPayload 总能先看到请求体。
       let resolveAuth = readIORef authRef >>= \case
-            Just auth -> pure auth
+            Just resolved -> pure resolved
             Nothing -> do
-              auth <- case ccBearerToken config of
+              region <- resolveRegion ambient env config
+              scheme <- case ccBearerToken config of
                 Just token -> pure (BearerToken token)
-                Nothing -> do
-                  credentials <- resolveCredentials ambient env (fetchFor base) (adapterSignal adapter) config
-                  SigV4 credentials <$> resolveRegion ambient env config
-              writeIORef authRef (Just auth)
-              pure auth
+                Nothing -> SigV4 <$> resolveCredentials ambient env (fetchFor base) (adapterSignal adapter) config
+              writeIORef authRef (Just (region, scheme))
+              pure (region, scheme)
           payloadFor toolConfig =
             A.object $
               [ ("modelId", A.String (modelIdOf model))
@@ -344,23 +343,20 @@ streamBedrockWith ambient model context options =
 
     -- 发出请求；非 2xx 变成服务异常。限流与 5xx 按提供商的重试规则重试，每次重新签名。
     send adapter config resolveAuth payload = do
-      auth <- resolveAuth
+      (region, scheme) <- resolveAuth
       let payloadObject = fromMaybe KeyMap.empty (jsonValueObject payload)
           requestModelId = fromMaybe (modelIdOf model) (jsonLookup "modelId" payloadObject >>= jsonText)
           body = BL.toStrict (A.encode (A.Object (KeyMap.delete "modelId" payloadObject)))
-          endpoint = case (ccEndpoint config, auth) of
-            (Just explicit, _) -> explicit
-            (Nothing, SigV4 _ region) -> runtimeEndpoint region
-            (Nothing, BearerToken _) -> runtimeEndpoint (fromMaybe "us-east-1" (ccRegion config))
+          endpoint = fromMaybe (runtimeEndpoint region) (ccEndpoint config)
           url = appendPath endpoint ("model/" <> uriEncode requestModelId <> "/converse-stream")
       (host, path) <- maybe (failWith ("Invalid Bedrock endpoint: " <> endpoint)) pure (hostAndPath url)
       let defaults = [("host", host), ("content-type", "application/json"), ("user-agent", bedrockUserAgent (prIdentity base))]
           custom = (\(ProviderHeaders entries) -> ProviderHeaders [entry | entry@(name, _) <- entries, not (isReservedHeader name)]) <$> prHeaders base
           headers = fromMaybe [] (providerHeadersToRecord [Just (ProviderHeaders [(name, Just value) | (name, value) <- defaults]), custom])
           attemptOnce = do
-            signed <- case auth of
+            signed <- case scheme of
               BearerToken token -> pure (headers ++ [("authorization", "Bearer " <> token)])
-              SigV4 credentials region -> do
+              SigV4 credentials -> do
                 now <- getCurrentTime
                 pure $
                   signRequest
