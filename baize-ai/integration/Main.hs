@@ -103,7 +103,7 @@ liveModelFields Target {targetModel} provider url =
     , mfThinkingLevelMap = Nothing
     , mfPromptCache = Nothing
     , mfContextWindow = 32_000
-    , mfMaxTokens = outputTokenLimit
+    , mfMaxTokens = toolReplyTokenLimit
     , mfSamplingParams = Nothing
     , mfSamplingParamsByThinkingLevel = Nothing
     }
@@ -115,6 +115,10 @@ type LiveRequest = ToolMode -> Context -> (ProviderRequestOptions -> ProviderReq
 outputTokenLimit :: Int
 outputTokenLimit = 96
 
+-- 回传工具结果后，代理可能把模型的内部推理也算进输出上限。
+toolReplyTokenLimit :: Int
+toolReplyTokenLimit = 256
+
 liveRequest :: Target -> (Context -> StreamOptions extra -> IO (EventStream 'Pending)) -> (ToolMode -> extra) -> LiveRequest
 liveRequest Target {targetKey} start choose mode context configure =
   start context $
@@ -125,7 +129,9 @@ liveRequest Target {targetKey} start choose mode context configure =
             , prMaxRetries = Just 0
             , prTimeoutMs = Just 30_000
             }
-      , streamMaxTokens = Just outputTokenLimit
+      , streamMaxTokens = Just $ case mode of
+          DisableTools -> toolReplyTokenLimit
+          _ -> outputTokenLimit
       , streamCacheRetention = Just CacheNone
       }
 
@@ -266,7 +272,7 @@ runSuccessful Target {targetModel, targetKey} request mode expected context = do
     EvError reason final : _ ->
       assertFailure ("流失败：" <> show reason <> "：" <> T.unpack (redact (fromMaybe "无错误说明" (amErrorMessage final))))
     EvDone reason final : reversed | EvStart _ : middle <- reverse reversed -> do
-      reason @?= expected
+      assertEqual ("停止原因（输出词元：" <> show (usageOutput (amUsage final)) <> "）") expected reason
       amStopReason final @?= doneReasonToStop expected
       amModel final @?= targetModel
       amErrorMessage final @?= Nothing
