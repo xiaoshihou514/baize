@@ -12,6 +12,7 @@ import Baize.Api.Bedrock.EventStream
 import Baize.Api.Bedrock.Request (decodeRedactedContent, normalizeToolCallId)
 import Baize.Api.Bedrock.SigV4
 import Baize.Api.BedrockConverseStream
+import Baize.Catalog (builtinChatModelsOf)
 import Baize.Compat (BedrockCompat (..))
 import Baize.Diagnostic (AssistantMessageDiagnostic (..), DiagnosticErrorInfo (..))
 import Baize.Empty (Empty (..))
@@ -56,6 +57,7 @@ tests =
     , errorTests
     , strictToolFallbackTests
     , simpleTests
+    , catalogTests
     ]
 
 -- 辅助
@@ -1099,3 +1101,22 @@ simpleTests =
           options = adjust simpleStreamOptions {streamBase = defaultRequestOptions {prFetch = Just fetch, prMaxRetries = Just 0, prApiKey = Just "bedrock-api-key"}, streamCacheRetention = Just CacheNone}
       _ <- streamBedrockSimple model (normalizeContext (Context Nothing [MUser (UserMessage (UserText "hi") 1)] tools)) options >>= streamResult
       readIORef recorded >>= head' >>= pure . recordedBody
+
+-- 内置目录
+
+catalogTests :: TestTree
+catalogTests =
+  testGroup
+    "内置目录"
+    [ testCase "目录里有 Bedrock 模型" do
+        assertBool "模型数" (not (null models))
+    , testCase "Claude Opus 5 只经推理配置提供" do
+        assertBool "global.anthropic.claude-opus-5" ("global.anthropic.claude-opus-5" `elem` ids)
+        assertBool "anthropic.claude-opus-5" ("anthropic.claude-opus-5" `notElem` ids)
+    , testCase "内置的 EU 推理配置用 eu-central-1 的运行时端点" do
+        [modelInfoBaseUrl model | model <- models, modelInfoId model == "eu.anthropic.claude-sonnet-4-5-20250929-v1:0"]
+          @?= ["https://bedrock-runtime.eu-central-1.amazonaws.com"]
+    ]
+  where
+    models = builtinChatModelsOf "amazon-bedrock"
+    ids = map modelInfoId models
