@@ -1,55 +1,24 @@
--- Mistral 的工具调用 id，对应上游 api/mistral-conversations.ts 的 createMistralToolCallIdNormalizer、
--- deriveMistralToolCallId 与 utils/hash.ts 的 shortHash。
+-- Mistral 的工具调用 id，对应上游 api/mistral-conversations.ts 的 createMistralToolCallIdNormalizer
+-- 与 deriveMistralToolCallId。
 --
 -- Mistral 只接受恰好 9 个字母或数字的工具调用 id。其他模型产生的 id 要改写成这种形式，
 -- 改写必须确定（回放时同一个 id 得到同一个结果）且在一次请求里不冲突。
 module Baize.Api.Mistral.ToolCallId
   ( mistralToolCallIdLength
-  , shortHash
   , deriveMistralToolCallId
   , mistralToolCallIdNormalizer
   ) where
 
+import Baize.Hash (shortHash)
 import Baize.Types
-import Data.Bits (shiftR, xor, (.&.))
-import Data.Char (chr, isAsciiLower, isAsciiUpper, isDigit, ord)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Word (Word32)
-import Numeric (showIntAtBase)
 
 -- | Mistral 工具调用 id 的长度。
 mistralToolCallIdLength :: Int
 mistralToolCallIdLength = 9
-
--- | 快速、确定的短哈希，逐位对应上游的 shortHash：按 UTF-16 码元做两路 32 位乘法散列，
--- 结果是两个无符号数的 36 进制拼接。Word32 的乘法回绕与 Math.imul 的低 32 位相同。
-shortHash :: Text -> Text
-shortHash str = T.pack (base36 h2' <> base36 h1')
-  where
-    (h1, h2) = foldl' step (0xdeadbeef, 0x41c6ce57) (utf16Units str)
-    step (a, b) ch = ((a `xor` ch) * 2654435761, (b `xor` ch) * 1597334677)
-    h1' = ((h1 `xor` (h1 `shiftR` 16)) * 2246822507) `xor` ((h2 `xor` (h2 `shiftR` 13)) * 3266489909)
-    h2' = ((h2 `xor` (h2 `shiftR` 16)) * 2246822507) `xor` ((h1' `xor` (h1' `shiftR` 13)) * 3266489909)
-
--- 文本的 UTF-16 码元，即 JavaScript 的 charCodeAt 序列。
-utf16Units :: Text -> [Word32]
-utf16Units = concatMap units . T.unpack
-  where
-    units c
-      | ord c <= 0xFFFF = [fromIntegral (ord c)]
-      | otherwise =
-          let u = fromIntegral (ord c - 0x10000)
-           in [0xD800 + u `shiftR` 10, 0xDC00 + (u .&. 0x3FF)]
-
--- 无符号数的 36 进制小写表示，即 JavaScript 的 toString(36)。
-base36 :: Word32 -> String
-base36 n = showIntAtBase 36 digit n ""
-  where
-    digit d
-      | d < 10 = chr (ord '0' + d)
-      | otherwise = chr (ord 'a' + d - 10)
 
 -- 只保留 ASCII 字母与数字，对应正则 /[^a-zA-Z0-9]/g 的删除。
 asciiAlphanumeric :: Text -> Text

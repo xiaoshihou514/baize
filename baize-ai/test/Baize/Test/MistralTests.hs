@@ -6,7 +6,7 @@ module Baize.Test.MistralTests (tests) where
 
 import Baize.Abort
 import Baize.Api (ApiKind (MistralConversations), ApiWitness (..))
-import Baize.Api.Mistral.ToolCallId (deriveMistralToolCallId, shortHash)
+import Baize.Api.Mistral.ToolCallId (deriveMistralToolCallId)
 import Baize.Api.MistralConversations
 import Baize.Compat (MistralConversationsCompat (..))
 import Baize.EventStream
@@ -558,9 +558,7 @@ toolCallIdTests :: TestTree
 toolCallIdTests =
   testGroup
     "工具调用 id"
-    [ testCase "shortHash 与上游逐位一致" do
-        map shortHash ["", "hello", "héllo 🌍", "call_abc-123|xyz"] @?= ["k4n83c7h0j2b", "1h6qa0qrowduu", "ih6tp613o7wt8", "sgnq60ln8fyi"]
-    , testCase "派生的 id：恰好 9 位字母数字时直接用，否则取哈希前缀" do
+    [ testCase "派生的 id：恰好 9 位字母数字时直接用，否则取哈希前缀" do
         [(deriveMistralToolCallId callId 0, deriveMistralToolCallId callId 1) | callId <- ["call_abc-123|xyz", "toolcall:0", "ab-c12-3456", "工具"]]
           @?= [("l3ctd61y7", "sf02ol1cl"), ("toolcall0", "1t6qern11"), ("abc123456", "1chtyhv15"), ("mqxt1mu0c", "1nbhjtiiy")]
     , testCase "其他模型的工具调用 id 被改写，工具结果随之改写，冲突时换下一个候选" do
