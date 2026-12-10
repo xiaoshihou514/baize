@@ -2,13 +2,14 @@
 -- Codec 的测试：pi.dev 模型目录的解码与往返，消息的上游 JSON 样本与编码、解码往返。
 module Baize.Test.CodecTests (tests) where
 
-import Baize.Api (ApiKind (..))
+import Baize.Api (ApiKind (..), ApiWitness (..), allKnownApis, someApiText, withSomeApi)
 import Baize.Codec
 import Baize.Compat
 import Baize.Diagnostic (AssistantMessageDiagnostic (..), DiagnosticCode (..), DiagnosticErrorInfo (..))
 import Baize.Json (JsonObject, objectFromList)
 import Baize.ModelSchema
 import Baize.Types
+import Control.Monad (forM_)
 import Data.Aeson (FromJSON, ToJSON (..), Value (..))
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as Key
@@ -227,12 +228,38 @@ modelTests =
         toJSON model @?= parseValue (chatJson "openai-completions" ",\"type\":\"chat\"")
     , testCase "自定义 API 造 CustomModel，compat 被丢弃" do
         model <- decodeOrFail @SomeModel (parseValue (chatJson "my-api" ",\"compat\":{\"supportsStore\":true}"))
-        withSomeModel model modelApiText @?= "my-api"
-        custom <- decodeOrFail @(Model 'CustomApi) (toJSON model)
-        case custom of
-          CustomModel name _ -> name @?= "my-api"
-          _ -> assertFailure "应为 CustomModel"
+        let fields = withSomeModel model modelFields
+            custom = CustomModel "my-api" fields
+        A.eitherDecode (A.encode custom) @?= Right model
+        A.eitherDecode (A.encode model) @?= Right custom
+        narrowApi @'CustomApi model @?= Just custom
+        narrowApi @'OpenAICompletions model @?= Nothing
+        assertBool "自定义 API 按名称区分" (model /= SomeModel (CustomModel "other-api" fields))
         assertBool "编码结果没有 compat" ("compat" `notElem` objectKeys (toJSON model))
+    , testCase "动态取得的每种内置 API 都能构造模型并往返" do
+        seed <- decodeOrFail @SomeModel (parseValue (chatJson "openai-completions" ""))
+        let fields = withSomeModel seed modelFields
+        forM_ allKnownApis \someApi -> do
+          let model = withSomeApi someApi \apiTag -> SomeModel (KnownModel apiTag Nothing fields)
+          modelInfoApi model @?= someApiText someApi
+          A.eitherDecode (A.encode model) @?= Right model
+    , testCase "隐藏 API 类型后仍按兼容性设置的结构比较" do
+        seed <- decodeOrFail @(Model 'OpenAICompletions) (parseValue (chatJson "openai-completions" ""))
+        let withPriority priority = setModelCompat (Just emptyOpenAICompletionsCompat {ocVllmPriority = Just priority}) seed
+            zero = SomeModel (withPriority 0.0)
+            negativeZero = SomeModel (withPriority (-0.0))
+        -- 正零和负零的显示文本不同，但数值相等。
+        zero @?= negativeZero
+        assertBool "实际不同的兼容性不相等" (zero /= SomeModel (withPriority 1.0))
+    , testCase "自定义标识与内置 API 同名时，解码优先选内置 API" do
+        model <- decodeOrFail @SomeModel (parseValue (chatJson "openai-completions" ""))
+        let fields = withSomeModel model modelFields
+            custom = SomeModel (CustomModel "openai-completions" fields)
+            other = SomeModel (KnownModel WOpenAIResponses Nothing fields)
+        assertBool "同名的内置模型和自定义模型不相等" (custom /= model)
+        assertBool "见证不同的内置模型不相等" (other /= model)
+        A.eitherDecode (A.encode custom) @?= Right model
+        assertBool "碰撞的名字不能从线格式解码为自定义 API" (isError (A.fromJSON @(Model 'CustomApi) (toJSON custom)))
     , testCase "没有兼容性类型的 API 忽略 compat" do
         model <- decodeOrFail @SomeModel (parseValue (chatJson "pi-messages" ",\"compat\":{\"x\":1}"))
         withSomeModel model modelApiText @?= "pi-messages"

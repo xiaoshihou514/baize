@@ -25,9 +25,10 @@
 
 ## 构建
 
-需要 GHC 9.12 或 9.14 与 cabal 3.14。依赖在 Hackage 上的版本由 `cabal.project` 里的 `index-state` 固定。
+本仓库以 GHC 9.14.2 和 `cabal-install` 3.18.2.0 构建。`cabal.project` 固定 Hackage 索引快照，避免后续发布或元数据修订改变依赖求解；两个发布包不逐一钉死依赖版本。各直接依赖的用途与版本取舍见[依赖审查](docs/依赖审查.md)。
 
 ```bash
+cabal update
 cabal build all
 cabal test all
 ```
@@ -94,10 +95,10 @@ main = do
 
 | 套件 | 数量 | 内容 |
 | --- | --- | --- |
-| `baize-core-test` | 868 | 上游纯逻辑测试的移植，加上 JSON Schema 校验器对 draft-07 官方测试集的检查 |
+| `baize-core-test` | 875 | 上游纯逻辑测试的移植，加上 JSON Schema 校验器对 draft-07 官方测试集的检查 |
 | `baize-ai-test` | 954 | 上游各适配器、提供商、认证、OAuth 与 CLI 测试的移植，加上整份内置目录的不变量 |
 
-上游测试里需要真实 API 密钥的在线用例没有移植。连续集成在 GHC 9.12.2 与 9.14.2 上以 `-Werror` 构建并运行全部测试。
+上游测试里需要真实 API 密钥的在线用例没有移植。连续集成在 GHC 9.14.2 上将警告视为错误，并运行全部测试；另检查越过流阶段、构造无名自定义模型的用法不能通过编译。
 
 ## 许可证
 

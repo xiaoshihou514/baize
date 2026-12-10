@@ -43,6 +43,7 @@ import Baize.Models (ModelKind (..))
 import Baize.Types
 import Control.Exception (throw)
 import Data.ByteString (ByteString)
+import Data.Containers.ListUtils (nubOrd)
 import Data.FileEmbed (embedFile, makeRelativeToProject)
 import Data.List (find)
 import qualified Data.Map.Strict as Map
@@ -104,15 +105,11 @@ ofKind _ _ = Nothing
 -- | 把一组条目展开成某一类型的模型，按 id 去重：同 id 的后一个条目替换前一个，位置不变。
 -- 对应上游 model-catalog.ts 的 flattenModelCatalog（Object.fromEntries 的语义）。
 flattenModelCatalog :: IsModel m => ModelKind m -> [AnyModel] -> [m]
-flattenModelCatalog kind entries =
-  let typed = mapMaybe (ofKind kind) entries
-      lastById = Map.fromList [(modelInfoId model, model) | model <- typed]
-      firstOccurrences = go Map.empty typed
-      go _ [] = []
-      go seen (model : rest)
-        | Map.member (modelInfoId model) seen = go seen rest
-        | otherwise = modelInfoId model : go (Map.insert (modelInfoId model) () seen) rest
-   in mapMaybe (`Map.lookup` lastById) firstOccurrences
+flattenModelCatalog kind entries = mapMaybe (`Map.lookup` lastById) firstOccurrences
+  where
+    typedEntries = [(modelInfoId model, model) | model <- mapMaybe (ofKind kind) entries]
+    lastById = Map.fromList typedEntries
+    firstOccurrences = nubOrd (map fst typedEntries)
 
 -- | 一个提供商的某一类型的内置模型。未知的提供商返回空列表。
 getBuiltinModelsOfType :: ModelKind m -> Text -> [m]

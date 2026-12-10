@@ -5,13 +5,14 @@ import Baize.Abort (Aborted (..))
 import Baize.EventStream
 import Baize.Time (nowMillis)
 import Baize.Types
-import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent (forkIO, myThreadId, threadDelay, throwTo)
 import Control.Concurrent.MVar
 import Control.Exception (ErrorCall (..), throwIO, toException)
 import Control.Monad (forM_, void)
 import Data.IORef
 import Data.List (sort)
 import Data.Maybe (isJust)
+import System.Timeout (timeout)
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -185,6 +186,52 @@ tests =
         drained <- sequence [takeMVar firstDrain, takeMVar secondDrain]
         -- 终止事件只交给其中一个消费者，另一个看到流已结束后返回。
         sort (map (map streamEventName) drained) @?= [[], ["done"]]
+    , testCase "重复使用同一个初始写入端只发出一次 start" $ do
+        (pending, stream) <- newEventStream "a" "p" "m"
+        ready <- newEmptyMVar
+        _ <- forkIO (emitStart pending >>= putMVar ready)
+        open <- emitStart pending
+        _ <- takeMVar ready
+        emitDone open DoneStop
+        map streamEventName <$> drainEvents stream >>= (@?= ["start", "done"])
+    , testCase "终止事件已被消费时仍能读到同一个结局" $ do
+        (pending, stream) <- newEventStream "a" "p" "m"
+        open <- emitStart pending
+        started <- awaitStart stream >>= expectStarted
+        emitDone open DoneStop
+        stepName <$> awaitNext started >>= (@?= "done")
+        timeout 1_000_000 (stepName <$> awaitNext started) >>= (@?= Just "done")
+    , testCase "同时成功和失败时只发布获胜方的结局" $ do
+        (pending, stream) <- newEventStream "a" "p" "m"
+        open <- emitStart pending
+        producerDone <- newEmptyMVar
+        _ <- forkIO (emitErrorWith open ErrorError "failed" >> putMVar producerDone ())
+        emitDone open DoneStop
+        takeMVar producerDone
+        result <- streamResult stream
+        terminal <- drop 1 <$> drainEvents stream
+        case terminal of
+          [EvDone DoneStop snapshot] -> do
+            amStopReason snapshot @?= StopStop
+            amErrorMessage snapshot @?= Nothing
+            snapshot @?= result
+          [EvError ErrorError snapshot] -> do
+            amStopReason snapshot @?= StopError
+            amErrorMessage snapshot @?= Just "failed"
+            snapshot @?= result
+          _ -> assertFailure "期望只有一个终止事件"
+    , testCase "生产者被异步取消仍会发布最终消息" $ do
+        ready <- newEmptyMVar
+        blocked <- newEmptyMVar
+        stream <- streamWith "a" "p" "m" $ \pending -> do
+          _ <- emitStart pending
+          myThreadId >>= putMVar ready
+          takeMVar blocked
+        worker <- takeMVar ready
+        throwTo worker (Aborted Nothing)
+        result <- timeout 1_000_000 (streamResult stream)
+        (amStopReason <$> result) @?= Just StopAborted
+        map streamEventName <$> drainEvents stream >>= (@?= ["start", "error"])
     , testCase "出错结束的最终消息也计时" $ do
         stream <- streamWith "a" "p" "m" (\_ -> throwIO (ErrorCall "boom"))
         result <- streamResult stream
@@ -193,10 +240,13 @@ tests =
         (sink0, stream) <- newEventStream "a" "p" "m"
         open <- emitStart sink0
         emitDone open DoneToolUse
-        emitError open ErrorError
+        emitErrorWith open ErrorError "too late"
+        adjustSinkMessage open (\snapshot -> snapshot {amResponseId = Just "too late"})
         emitDone open DoneStop
         result <- streamResult stream
         amStopReason result @?= StopToolUse
+        amErrorMessage result @?= Nothing
+        amResponseId <$> sinkMessage open >>= (@?= Nothing)
         events <- drainEvents stream
         map streamEventName events @?= ["start", "done"]
     , testCase "生产者在 done 之后抛出的异常被忽略" $ do

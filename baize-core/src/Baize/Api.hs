@@ -2,6 +2,7 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE TypeOperators #-}
 -- API 的类型级与值级标识。
 --
@@ -11,7 +12,8 @@
 --   * "ApiKind" 是只用于类型层的种类（提升的构造子）：类型级标记 'AnthropicMessages
 --     写进 "Model" 的类型参数；
 --   * "ApiWitness" 是每个标记唯一的运行时见证，GADT 的每个构造子对应一个类型；
---   * "KnownApi" 类型类由见证给出约束，让函数能对任意已知 API 只写一次；
+--   * "KnownApi" 类型类由见证给出约束，让函数能对内置和自定义 API 统一处理；
+--   * "BuiltinApi" 约束只允许内置 API；
 --   * 运行时的 "Api" 值是「已知 API 的见证」或「自定义字符串」。
 --
 -- 因为 "Model api" 里的见证与类型参数一一对应，把 Anthropic 的模型交给 OpenAI
@@ -20,6 +22,7 @@ module Baize.Api
   ( ApiKind (..)
   , ApiWitness (..)
   , KnownApi (..)
+  , BuiltinApi
   , Api (..)
   , SomeApi (..)
   , apiText
@@ -53,6 +56,13 @@ data ApiKind
   | PiMessages
   | CustomApi
 
+-- | 区分内置与自定义 API；自定义 API 需要另带一个名字。
+type BuiltinApi api = (IsBuiltinApi api ~ 'True)
+
+type family IsBuiltinApi (api :: ApiKind) :: Bool where
+  IsBuiltinApi 'CustomApi = 'False
+  IsBuiltinApi api = 'True
+
 -- | 一个类型级 API 标记的运行时见证。每个标记只有一个见证值。
 data ApiWitness (api :: ApiKind) where
   WOpenAICompletions :: ApiWitness 'OpenAICompletions
@@ -83,7 +93,7 @@ withWitness WGoogleInteractions r = r
 withWitness WPiMessages r = r
 withWitness WCustomApi r = r
 
--- | 已知的 API：能交出它的见证。
+-- | 能交出 API 类型标记的见证；也包括自定义 API 共用的标记。
 class KnownApi (api :: ApiKind) where
   apiWitness :: ApiWitness api
 
@@ -144,8 +154,8 @@ sameApi WPiMessages WPiMessages = Just Refl
 sameApi WCustomApi WCustomApi = Just Refl
 sameApi _ _ = Nothing
 
--- | 不带自定义字符串的已知 API，打包其类型参数。
-data SomeApi = forall api. SomeApi (ApiWitness api)
+-- | 打包一个内置 API 的类型参数与证明。
+data SomeApi = forall api. BuiltinApi api => SomeApi (ApiWitness api)
 
 -- | 运行时的 API 标识：已知 API 或自定义字符串。
 data Api = Known !SomeApi | Custom !Text
@@ -199,6 +209,6 @@ instance Ord SomeApi where compare = compare `on` someApiText
 
 instance Ord Api where compare = compare `on` apiText
 
--- | 在见证上消除类型参数：回调拿到对应的『KnownApi』约束。
-withSomeApi :: SomeApi -> (forall api. KnownApi api => ApiWitness api -> r) -> r
+-- | 回调拿到一个内置 API 的见证及其对应的约束。
+withSomeApi :: SomeApi -> (forall api. (KnownApi api, BuiltinApi api) => ApiWitness api -> r) -> r
 withSomeApi (SomeApi witness) f = withWitness witness (f witness)

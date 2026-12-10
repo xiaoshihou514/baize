@@ -42,8 +42,7 @@ lazyStream api provider modelId observer signal setup =
       Left (e :: SomeException) -> do
         aborted <- maybe (pure False) isAborted signal
         let reason = if aborted then ErrorAborted else ErrorError
-        adjustSinkMessage sink (\message -> message {amErrorMessage = Just (errorMessageOf e)})
-        emitError sink reason
+        emitErrorWith sink reason (errorMessageOf e)
         final <- sinkMessage sink
         observeEvent observer (EvError reason final)
         observeResult observer (Just final)

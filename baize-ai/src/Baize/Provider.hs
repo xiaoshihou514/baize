@@ -49,9 +49,11 @@ import Baize.Time (nowMillis)
 import Baize.Types
 import Control.Exception
 import Control.Monad (unless, when)
-import Data.Maybe (isJust)
+import Data.Containers.ListUtils (nubOrd)
 import Data.IORef
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust, mapMaybe)
+import qualified Data.Set as Set
 import Data.Text (Text)
 import Data.Type.Equality ((:~:) (Refl))
 
@@ -109,11 +111,9 @@ lookupChatApi :: forall api. KnownApi api => ChatImpl -> Model api -> Maybe (Cha
 lookupChatApi impl model = case impl of
   NoChat -> Nothing
   UniversalChat universal -> Just universal
-  ChatByApi table customs -> case modelApiTag model of
-    WCustomApi -> case model of
-      CustomModel name _ -> Map.lookup name customs
-      KnownModel {} -> Nothing
-    witness -> firstMatch witness table
+  ChatByApi table customs -> case model of
+    CustomModel name _ -> Map.lookup name customs
+    KnownModel witness _ _ -> firstMatch witness table
   where
     firstMatch :: ApiWitness api -> [SomeChatApi] -> Maybe (ChatApi api)
     firstMatch _ [] = Nothing
@@ -331,20 +331,15 @@ anyChatApi test = \case
   UniversalChat universal -> test (universal :: ChatApi 'CustomApi)
   ChatByApi table customs -> any (\(SomeChatApi _ entry) -> test entry) table || any test (Map.elems customs)
 
--- 动态模型按（类型，id）覆盖基线；新的放在末尾。
+-- 动态模型按（类型，id）覆盖基线；新增键依首次出现排序，取末次提供的模型。
 overlayModels :: [AnyModel] -> [AnyModel] -> [AnyModel]
-overlayModels baseline dynamic =
-  let dynamicByKey = Map.fromList [(modelTypeKey model, model) | model <- dynamic]
-      baselineKeys = Map.fromList [(modelTypeKey model, ()) | model <- baseline]
-      replaced = [maybe model id (Map.lookup (modelTypeKey model) dynamicByKey) | model <- baseline]
-      added = [model | model <- dynamic, not (Map.member (modelTypeKey model) baselineKeys)]
-   in replaced ++ dedupe added
+overlayModels baseline dynamic = map replace baseline ++ mapMaybe (`Map.lookup` dynamicByKey) newKeys
   where
-    dedupe = go Map.empty
-    go _ [] = []
-    go seen (model : rest)
-      | Map.member (modelTypeKey model) seen = go seen rest
-      | otherwise = model : go (Map.insert (modelTypeKey model) () seen) rest
+    dynamicEntries = [(modelTypeKey model, model) | model <- dynamic]
+    dynamicByKey = Map.fromList dynamicEntries
+    baselineKeys = Set.fromList (map modelTypeKey baseline)
+    newKeys = filter (`Set.notMember` baselineKeys) (nubOrd (map fst dynamicEntries))
+    replace model = Map.findWithDefault model (modelTypeKey model) dynamicByKey
 
 -- 取回延迟响应：按模型的 API 找实现。
 deferredFetcher :: Text -> ChatImpl -> DeferredFetcher

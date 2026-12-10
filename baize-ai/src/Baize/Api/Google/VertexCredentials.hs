@@ -28,7 +28,7 @@ import Baize.ProviderEnv (getProviderEnvValue, lookupProcessEnv)
 import Baize.Time (nowMillis)
 import Baize.Validation.JsText (jsStringLiteral)
 import Control.Exception (IOException, try)
-import qualified Crypto.Hash.Algorithms as Hash
+import qualified Crypto.Hash as Hash
 import qualified Crypto.PubKey.RSA as RSA
 import qualified Crypto.PubKey.RSA.PKCS15 as PKCS15
 import Data.Bits (shiftL, (.|.))
@@ -232,7 +232,7 @@ serviceAccountAssertion privateKey keyId email audience issuedAt = do
           <> "}"
       signingInput = encodeSegment (TE.encodeUtf8 header) <> "." <> encodeSegment (TE.encodeUtf8 payload)
   signature <- either (\e -> Left ("Could not sign the service account assertion: " <> T.pack (show e))) Right $
-    PKCS15.sign Nothing (Just Hash.SHA256) privateKey (TE.encodeUtf8 signingInput)
+    PKCS15.signDigest Nothing privateKey (Hash.hash (TE.encodeUtf8 signingInput) :: Hash.Digest Hash.SHA256)
   Right (signingInput <> "." <> encodeSegment signature)
   where
     encodeSegment = TE.decodeUtf8 . Base64Url.encodeUnpadded

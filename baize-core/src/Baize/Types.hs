@@ -113,13 +113,13 @@ module Baize.Types
   , ClassifierResult (..)
   ) where
 
-import Baize.Api (ApiKind (..), ApiWitness (..), KnownApi (..), sameApi, witnessText)
+import Baize.Api (ApiKind (..), ApiWitness (..), BuiltinApi, KnownApi (..), sameApi, witnessText)
 import Baize.Compat (CompatFor, SystemOneCompat, compatEqualsW, compatShowW)
 import Baize.Diagnostic (AssistantMessageDiagnostic)
 import Baize.Json (JsonObject, JsonValue)
 import Baize.ModelSchema (ModelCost, ModelInputLimits, ModelPromptCache, ModelThinkingLevel, Modality, ThinkingLevelMap)
 import Data.List (find)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -699,19 +699,19 @@ deriving instance Show ModelFields
 
 -- | 聊天模型：可用于流式请求。类型参数是它的 API 标记，决定它接受哪种选项与兼容性设置。
 --
--- 『KnownModel』持有一个已知 API 的见证，见证与类型参数一一对应，所以类型参数不会说谎；
+-- 『KnownModel』只接受内置 API 的见证；
 -- 『CustomModel』是自定义 API 的模型，带着它自己的 API 标识，类型参数固定为 'CustomApi。
+-- 自定义标识若与内置 API 同名，分派仍走自定义表，但从线格式解码时优先识别内置 API。
 data Model (api :: ApiKind) where
-  KnownModel :: !(ApiWitness api) -> !(Maybe (CompatFor api)) -> !ModelFields -> Model api
+  KnownModel :: BuiltinApi api => !(ApiWitness api) -> !(Maybe (CompatFor api)) -> !ModelFields -> Model api
   CustomModel :: !Text -> !ModelFields -> Model 'CustomApi
 
-instance KnownApi api => Eq (Model api) where
-  KnownModel tagA compatA fieldsA == KnownModel tagB compatB fieldsB =
-    isJust (sameApi tagA tagB) && fieldsA == fieldsB && compatEqualsW tagA compatA compatB
+instance Eq (Model api) where
+  KnownModel witness compatA fieldsA == KnownModel _ compatB fieldsB =
+    fieldsA == fieldsB && compatEqualsW witness compatA compatB
   CustomModel nameA fieldsA == CustomModel nameB fieldsB = nameA == nameB && fieldsA == fieldsB
-  _ == _ = False
 
-instance KnownApi api => Show (Model api) where
+instance Show (Model api) where
   show model =
     T.unpack (modelApiText model)
       <> " "
@@ -874,7 +874,7 @@ instance IsModel ClassifierModel where
   toAnyModel = AnyClassifier
 
 -- | 类型参数未知的聊天模型。动态查到的模型都是这个类型；用『narrowApi』收窄到一个具体的 API。
--- 构造子带着『KnownApi』约束，所以模式匹配之后就能对任意已知 API 的模型调用函数。
+-- 构造子带着『KnownApi』约束，所以内置和自定义 API 的模型都能统一处理。
 data SomeModel = forall api. KnownApi api => SomeModel (Model api)
 
 instance Show SomeModel where
@@ -895,10 +895,9 @@ instance IsModel SomeModel where
   toAnyModel = AnyChat
 
 instance Eq SomeModel where
-  SomeModel (a :: Model apiA) == SomeModel (b :: Model apiB) =
-    modelApiText a == modelApiText b
-      && modelFields a == modelFields b
-      && compatShowW (modelApiTag a) (modelCompat a) == compatShowW (modelApiTag b) (modelCompat b)
+  SomeModel a == SomeModel b = case sameApi (modelApiTag a) (modelApiTag b) of
+    Just Refl -> a == b
+    Nothing -> False
 
 -- | 把一个聊天模型隐藏它的类型参数。
 someModelOf :: KnownApi api => Model api -> SomeModel
@@ -910,7 +909,7 @@ narrowApi (SomeModel (model :: Model api')) = case sameApi (apiWitness @api) (mo
   Just Refl -> Just model
   Nothing -> Nothing
 
--- | 在类型参数未知的模型上调用一个对任意已知 API 都适用的函数。
+-- | 在类型参数未知的模型上调用一个对任意 API 都适用的函数。
 withSomeModel :: SomeModel -> (forall api. KnownApi api => Model api -> r) -> r
 withSomeModel (SomeModel model) k = k model
 

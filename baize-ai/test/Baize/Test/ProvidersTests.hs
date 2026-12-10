@@ -1197,22 +1197,33 @@ collectionTests =
     , testCase "动态提供商：抓到的模型按（类型，id）覆盖基线并持久化，之后不访问网络也能恢复" do
         fetches <- newIORef (0 :: Int)
         store <- newInMemoryModelsStore
-        let baseline = [AnyChat (SomeModel (completionsModel "dyn" "static")), AnyImage (imageModel "dyn" "static")]
-            fetched = [AnyChat (SomeModel (completionsModel "dyn" "static")) `withName` "Fresh", AnyChat (SomeModel (completionsModel "dyn" "dynamic"))]
+        let chat modelId = AnyChat (SomeModel (completionsModel "dyn" modelId))
+            baseline = [chat "static", AnyImage (imageModel "dyn" "static")]
+            fetched =
+              [ chat "static" `withName` "Old static"
+              , chat "dynamic" `withName` "Old dynamic"
+              , chat "another"
+              , chat "dynamic" `withName` "New dynamic"
+              , chat "static" `withName` "New static"
+              ]
             options =
               (createProviderOptions "dyn" noAuth (chatTable [someChatApi @'OpenAICompletions idleChat]))
                 { cpModels = baseline
                 , cpFetchModels = Just (\_ -> modifyIORef' fetches (+ 1) >> pure fetched)
                 }
+            checkCatalog collection = do
+              entries <- getAllModels collection (Just "dyn")
+              map modelTypeKey entries @?= [(Chat, "static"), (Image, "static"), (Chat, "dynamic"), (Chat, "another")]
+              fmap modelInfoName <$> getModel collection "dyn" "static" >>= (@?= Just "New static")
+              fmap modelInfoName <$> getModel collection "dyn" "dynamic" >>= (@?= Just "New dynamic")
         models <- createModels defaultCreateModelsOptions {cmModelsStore = Just store}
         createProvider options >>= setProvider models
         _ <- refresh models defaultRefreshOptions {refreshProviders = Just ["dyn"]}
-        getAllModels models (Just "dyn") >>= (@?= [(Chat, "static"), (Image, "static"), (Chat, "dynamic")]) . map modelTypeKey
-        fmap modelInfoName <$> getModel models "dyn" "static" >>= (@?= Just "Fresh")
+        checkCatalog models
         restored <- createModels defaultCreateModelsOptions {cmModelsStore = Just store}
         createProvider options >>= setProvider restored
         _ <- refresh restored defaultRefreshOptions {refreshProviders = Just ["dyn"], refreshAllowNetworkOption = False}
-        getModels restored (Just "dyn") >>= (@?= ["static", "dynamic"]) . modelIds
+        checkCatalog restored
         readIORef fetches >>= (@?= 1)
     , testCase "同一提供商里同 id 的聊天与分类模型分开存放" do
         provider <-

@@ -81,8 +81,7 @@ runAdapter model options errorPrefix produce = do
           message = case fromException e of
             Just Aborted {} -> "Request was aborted"
             _ -> formatProviderError errorPrefix e
-      adjustSinkMessage sink (\m -> m {amErrorMessage = Just message})
-      emitError sink reason
+      emitErrorWith sink reason message
 
 -- | 选项里的 API 密钥；没有时抛出与上游相同的错误。
 requireApiKey :: AdapterContext -> IO Text

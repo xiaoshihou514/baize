@@ -39,7 +39,6 @@ import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Lazy as BL
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Type.Equality ((:~:) (Refl))
 
 -- API 标识
 
@@ -193,12 +192,12 @@ parseChatModel o = do
   fields <- parseModelFields o
   case apiFromText api of
     Custom name -> pure (SomeModel (CustomModel name fields))
-    Known (SomeApi witness) -> do
+    Known some -> withSomeApi some \witness -> do
       compat <- case KeyMap.lookup "compat" o of
         Nothing -> pure Nothing
         Just Null -> pure Nothing
         Just value -> parseCompatFor witness value <?> Key "compat"
-      pure (withWitness witness (SomeModel (KnownModel witness compat fields)))
+      pure (SomeModel (KnownModel witness compat fields))
 
 instance FromJSON SomeModel where
   parseJSON = withObject "Model" \o ->
@@ -208,17 +207,12 @@ instance FromJSON SomeModel where
 
 -- | 解码后收窄到给定的 API；api 字段对应别的 API 时失败。
 instance KnownApi api => FromJSON (Model api) where
-  parseJSON value =
-    parseJSON value >>= \(SomeModel model) -> case castModel (apiWitness @api) model of
+  parseJSON value = do
+    some <- parseJSON value
+    case narrowApi @api some of
       Just narrowed -> pure narrowed
       Nothing ->
-        fail ("模型的 api 是 " <> T.unpack (modelApiText model) <> "，不是 " <> T.unpack (witnessText (apiWitness @api)))
-
-castModel :: ApiWitness api -> Model other -> Maybe (Model api)
-castModel WCustomApi model@CustomModel {} = Just model
-castModel witness model = case sameApi witness (modelApiTag model) of
-  Just Refl -> Just model
-  Nothing -> Nothing
+        fail ("模型的 api 是 " <> T.unpack (modelInfoApi some) <> "，不是 " <> T.unpack (witnessText (apiWitness @api)))
 
 -- 图像生成模型
 

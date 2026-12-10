@@ -183,9 +183,9 @@ library
     , base64-bytestring
     , bytestring
     , case-insensitive
-    , crypton
+    , crypton >=2.1.9 && <3
     , file-embed
-    , memory
+    , ram
     , network
     , network-uri
     , process
