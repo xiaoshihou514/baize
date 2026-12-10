@@ -54,6 +54,7 @@ library
       Baize.Api.TypesafeSystemOne
       Baize.Auth
       Baize.Auth.Types
+      Baize.Catalog
       Baize.ErrorBody
       Baize.Faux
       Baize.Http
@@ -115,6 +116,7 @@ test-suite baize-ai-test
       Baize.Test.AnthropicTests
       Baize.Test.AuthTests
       Baize.Test.BedrockTests
+      Baize.Test.CatalogTests
       Baize.Test.FauxTests
       Baize.Test.GoogleTests
       Baize.Test.ImagesClassifiersTests
