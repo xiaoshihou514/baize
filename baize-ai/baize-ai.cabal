@@ -49,6 +49,7 @@ library
       Baize.Api.LlamaCppClassify
       Baize.Api.MistralConversations
       Baize.Api.OpenAICodexResponses
+      Baize.Api.OpenAICodexResponses.WebSocket
       Baize.Api.OpenAICompletions
       Baize.Api.OpenAIDecisions
       Baize.Api.OpenAIResponses
