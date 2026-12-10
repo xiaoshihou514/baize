@@ -32,8 +32,16 @@ library
       Baize.Adapter
       Baize.Api.AnthropicMessages
       Baize.Api.AzureOpenAIResponses
+      Baize.Api.Bedrock.Config
+      Baize.Api.Bedrock.EventStream
+      Baize.Api.Bedrock.Request
+      Baize.Api.Bedrock.SigV4
       Baize.Api.BedrockConverseStream
       Baize.Api.CloudflareWorkersAISystemOne
+      Baize.Api.Google.GenerateContent
+      Baize.Api.Google.InteractionsErrors
+      Baize.Api.Google.Shared
+      Baize.Api.Google.VertexCredentials
       Baize.Api.GoogleGenerativeAI
       Baize.Api.GoogleInteractions
       Baize.Api.GoogleVertex
@@ -57,6 +65,7 @@ library
       Baize.Api.TypesafeSystemOne
       Baize.Auth
       Baize.Auth.Types
+      Baize.Catalog
       Baize.ErrorBody
       Baize.Faux
       Baize.Http
@@ -118,6 +127,7 @@ test-suite baize-ai-test
       Baize.Test.AnthropicTests
       Baize.Test.AuthTests
       Baize.Test.BedrockTests
+      Baize.Test.CatalogTests
       Baize.Test.FauxTests
       Baize.Test.GoogleTests
       Baize.Test.ImagesClassifiersTests

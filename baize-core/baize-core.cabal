@@ -65,6 +65,7 @@ library
       Baize.Cost
       Baize.Thinking
       Baize.Estimate
+      Baize.Hash
       Baize.Headers
       Baize.SimpleOptions
       Baize.StreamingJson
@@ -108,6 +109,7 @@ test-suite baize-core-test
       Baize.Test.CostTests
       Baize.Test.EstimateTests
       Baize.Test.EventStreamTests
+      Baize.Test.HashTests
       Baize.Test.HeadersTests
       Baize.Test.IdentityTests
       Baize.Test.JsonParseTests
