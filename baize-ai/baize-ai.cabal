@@ -48,6 +48,9 @@ library
       Baize.Api.PiDecision
       Baize.Api.PiImage
       Baize.Api.PiMessages
+      Baize.Api.Shared.CopilotHeaders
+      Baize.Api.Shared.OpenAIPromptCache
+      Baize.Api.Shared.StrictToolLimits
       Baize.Api.TypesafeSystemOne
       Baize.Auth
       Baize.Auth.Types
@@ -72,6 +75,7 @@ library
       Baize.ProviderRetry
       Baize.RequestTelemetry
       Baize.Results
+      Baize.SessionResources
       Baize.Sse
   build-depends:
       base >=4.20 && <5
