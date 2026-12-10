@@ -41,6 +41,11 @@ library
       Baize.Api.MistralConversations
       Baize.Api.OpenAICodexResponses
       Baize.Api.OpenAICompletions
+      Baize.Api.OpenAICompletions.Compat
+      Baize.Api.OpenAICompletions.Messages
+      Baize.Api.OpenAICompletions.OrderedJson
+      Baize.Api.OpenAICompletions.Params
+      Baize.Api.OpenAICompletions.Reasoning
       Baize.Api.OpenAIDecisions
       Baize.Api.OpenAIResponses
       Baize.Api.OpenRouterChatImages
