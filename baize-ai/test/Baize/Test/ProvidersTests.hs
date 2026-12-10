@@ -659,9 +659,17 @@ builtinProviderTests =
           assertBool (T.unpack (providerId provider) <> " 的模型属于它") (all ((== providerId provider) . modelInfoProvider) list)
     , testCase "内置提供商的模型就是目录里的全部条目" do
         models <- builtinModels defaultCreateModelsOptions
-        forM_ ["openai", "openrouter", "radius", "typesafe", "github-copilot"] $ \provider -> do
+        forM_ ["openai", "openrouter", "typesafe", "github-copilot"] $ \provider -> do
           listed <- getAllModels models (Just provider)
           map modelTypeKey listed @?= map modelTypeKey (getAllBuiltinModels provider)
+        -- Radius 的基线与上游一样按聊天、分类、图像排列。
+        radius <- getAllModels models (Just "radius")
+        map modelTypeKey radius
+          @?= map modelTypeKey
+            ( map AnyChat (getBuiltinModels "radius")
+                ++ map AnyClassifier (getBuiltinClassifierModels "radius")
+                ++ map AnyImage (getBuiltinImageModels "radius")
+            )
     , testCase "分类模型不在聊天读取里，并路由到 TypeSafe 兼容的实现" do
         models <- builtinModels defaultCreateModelsOptions
         forM_ [("vercel-ai-gateway", "typesafe-ai/jev"), ("opencode", "jev-1.13"), ("opencode-go", "jev-1.14"), ("baseten", "decision-models/baseten-elephant-9b-latest")] $ \(provider, modelId) -> do
@@ -915,7 +923,7 @@ wrapperTests =
         map (chatModelBaseUrl . snd) <$> readIORef calls >>= (@?= ["https://gateway.ai.cloudflare.com/v1/acct/gw/compat"])
     , testCase "Cloudflare：分类实现同样展开占位符" do
         seen <- newIORef []
-        let classifier = cloudflareClassifier (ClassifierApi' (\model _ _ -> modifyIORef' seen (++ [clfBaseUrl model]) >> classifierErrorResultFor model))
+        let classifier = cloudflareClassifier (ClassifierApi' (\m _ _ -> modifyIORef' seen (++ [clfBaseUrl m]) >> classifierErrorResultFor m))
             model = (classifierModel "cloudflare-workers-ai" "m") {clfBaseUrl = "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1"}
         _ <- classifyWith classifier model classifierContext classifierOptions {classifierBase = defaultRequestOptions {prEnv = Just (Map.singleton "CLOUDFLARE_ACCOUNT_ID" "acct")}}
         readIORef seen >>= (@?= ["https://api.cloudflare.com/client/v4/accounts/acct/ai/v1"])
@@ -1146,7 +1154,7 @@ collectionTests =
         calls <- newIORef []
         provider <-
           createProvider
-            (createProviderOptions "mixed" noAuth (ChatByApi [someChatApi (recordingChat "completions" calls)] (Map.fromList [("api-b", recordingChat "b" calls)])))
+            (createProviderOptions "mixed" noAuth (ChatByApi [someChatApi @'OpenAICompletions (recordingChat "completions" calls)] (Map.fromList [("api-b", recordingChat "b" calls)])))
               { cpModels = [AnyChat (SomeModel (completionsModel "mixed" "model-a")), AnyChat (SomeModel (customModel "api-b" "mixed" "model-b"))]
               }
         models <- createModels defaultCreateModelsOptions
@@ -1156,7 +1164,7 @@ collectionTests =
         map fst <$> readIORef calls >>= (@?= ["completions:model-a", "b:model-b"])
     , testCase "没有实现的 API 的模型得到流错误" do
         calls <- newIORef []
-        provider <- createProvider (createProviderOptions "mixed" noAuth (chatTable [someChatApi (recordingChat "a" calls)]))
+        provider <- createProvider (createProviderOptions "mixed" noAuth (chatTable [someChatApi @'OpenAICompletions (recordingChat "a" calls)]))
         models <- createModels defaultCreateModelsOptions
         setProvider models provider
         result <- completeSimple models (customModel "api-ghost" "mixed" "model-x") userContext simpleRequest
@@ -1165,7 +1173,7 @@ collectionTests =
     , testCase "提供商解析出的 env 并入流选项，显式的选项逐项优先" do
         calls <- newIORef []
         let auth = ApiKeyOnly (ApiKeyAuth "Test" Nothing Nothing (\_ -> pure (Just (AuthResult emptyModelAuth {authApiKey = Just "provider-key"} (Just (Map.fromList [("PROVIDER_ONLY", "provider"), ("SHARED", "provider")])) Nothing))))
-        provider <- createProvider (createProviderOptions "env-provider" auth (chatTable [someChatApi (recordingChat "a" calls)]))
+        provider <- createProvider (createProviderOptions "env-provider" auth (chatTable [someChatApi @'OpenAICompletions (recordingChat "a" calls)]))
         models <- createModels defaultCreateModelsOptions
         setProvider models provider
         let request = simpleStreamOptions {streamBase = defaultRequestOptions {prApiKey = Just "request-key", prEnv = Just (Map.fromList [("REQUEST_ONLY", "request"), ("SHARED", "request")])}}
@@ -1179,8 +1187,8 @@ collectionTests =
           assertBool "应当拒绝" (maybe False ("at least one of \"api\", \"images\", or \"classifiers\"" `T.isInfixOf`) result)
     , testCase "登记、替换与删除提供商" do
         models <- createModels defaultCreateModelsOptions
-        first <- createProvider (createProviderOptions "p" noAuth (chatTable [someChatApi idleChat])) {cpName = Just "First"}
-        second <- createProvider (createProviderOptions "p" noAuth (chatTable [someChatApi idleChat])) {cpName = Just "Second"}
+        first <- createProvider (createProviderOptions "p" noAuth (chatTable [someChatApi @'OpenAICompletions idleChat])) {cpName = Just "First"}
+        second <- createProvider (createProviderOptions "p" noAuth (chatTable [someChatApi @'OpenAICompletions idleChat])) {cpName = Just "Second"}
         setProvider models first
         setProvider models second
         map providerName <$> getProviders models >>= (@?= ["Second"])
@@ -1192,7 +1200,7 @@ collectionTests =
         let baseline = [AnyChat (SomeModel (completionsModel "dyn" "static")), AnyImage (imageModel "dyn" "static")]
             fetched = [AnyChat (SomeModel (completionsModel "dyn" "static")) `withName` "Fresh", AnyChat (SomeModel (completionsModel "dyn" "dynamic"))]
             options =
-              (createProviderOptions "dyn" noAuth (chatTable [someChatApi idleChat]))
+              (createProviderOptions "dyn" noAuth (chatTable [someChatApi @'OpenAICompletions idleChat]))
                 { cpModels = baseline
                 , cpFetchModels = Just (\_ -> modifyIORef' fetches (+ 1) >> pure fetched)
                 }
@@ -1209,7 +1217,7 @@ collectionTests =
     , testCase "同一提供商里同 id 的聊天与分类模型分开存放" do
         provider <-
           createProvider
-            (createProviderOptions "test" noAuth (chatTable [someChatApi idleChat]))
+            (createProviderOptions "test" noAuth (chatTable [someChatApi @'OpenAICompletions idleChat]))
               { cpModels = [AnyChat (SomeModel (completionsModel "test" "shared")), AnyClassifier (classifierModel "test" "shared")]
               , cpClassifiers = Map.fromList [("test-classifier", ClassifierApi' (\model _ _ -> pure (ClassifierResult (clfApi model) (clfProvider model) (clfId model) [("approved", BoolAnswer 0.9)] Nothing Nothing ResultStop Nothing 0)))]
               }
@@ -1240,7 +1248,7 @@ collectionTests =
         ghost <- generateImages models (imageModel "ghost" "m") (ImagesContext []) (plainRequest imagesOptions)
         aiStopReason ghost @?= ResultError
         assertBool "未知提供商" (maybe False ("Unknown provider: ghost" `T.isInfixOf`) (aiErrorMessage ghost))
-        createProvider (createProviderOptions "chat-only" noAuth (chatTable [someChatApi idleChat])) {cpModels = [AnyImage (imageModel "chat-only" "i")]} >>= setProvider models
+        createProvider (createProviderOptions "chat-only" noAuth (chatTable [someChatApi @'OpenAICompletions idleChat])) {cpModels = [AnyImage (imageModel "chat-only" "i")]} >>= setProvider models
         unsupported <- generateImages models (imageModel "chat-only" "i") (ImagesContext []) (plainRequest imagesOptions)
         assertBool "不支持图像" (maybe False ("does not support image generation" `T.isInfixOf`) (aiErrorMessage unsupported))
     ]

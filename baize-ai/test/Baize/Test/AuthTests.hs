@@ -5,7 +5,7 @@ import Baize.Abort
 import Baize.Auth
 import Baize.Errors
 import Baize.Time (nowMillis)
-import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent (forkIO, newEmptyMVar, takeMVar, threadDelay, tryPutMVar)
 import Control.Concurrent.Async (mapConcurrently)
 import Control.Exception
 import Data.IORef
@@ -116,19 +116,24 @@ tests =
         credential <- expiredCredential
         _ <- csModify store "p" (\_ -> pure (Just credential)) neverAborts
         controller <- newAbortController
+        started <- newEmptyMVar
         let base = countingOAuth counter
-            slow = base {oauthRefresh = \c s -> threadDelay 100000 >> oauthRefresh base c s}
-        _ <- forkIO (threadDelay 30000 >> abort (controllerSignal controller))
+            slow = base {oauthRefresh = \c s -> tryPutMVar started () >> threadDelay 100000 >> oauthRefresh base c s}
+        -- 刷新开始之后才取消：之前取消只会放弃锁等待，不会刷新。
+        _ <- forkIO (takeMVar started >> abort (controllerSignal controller))
         outcome <- try (resolve "p" (OAuthOnly slow) store (contextWith []) noOverrides {overrideSignal = Just (controllerSignal controller)})
         case outcome of
           Left (Aborted _) -> pure ()
           Right _ -> assertFailure "调用方应当以取消返回"
         -- 刷新在后台继续，完成后写回。
-        threadDelay 300000
-        stored <- csRead store "p" neverAborts
-        case stored of
-          Just (OAuthCredentialOf saved) -> oaAccess saved @?= "access-1"
-          _ -> assertFailure "刷新后的凭据应当已经写回"
+        let awaitAccess :: Int -> IO (Maybe Text)
+            awaitAccess remaining = do
+              stored <- csRead store "p" neverAborts
+              case stored of
+                Just (OAuthCredentialOf saved) | oaAccess saved /= "access-0" || remaining <= 0 -> pure (Just (oaAccess saved))
+                Just (OAuthCredentialOf _) -> threadDelay 10000 >> awaitAccess (remaining - 1)
+                _ -> pure Nothing
+        awaitAccess 500 >>= (@?= Just "access-1")
     , testCase "凭据存储读取失败包装成 ModelsError auth" do
         broken <- newInMemoryCredentialStore
         let store = broken {csRead = \_ _ -> throwIO (ProviderFailure "disk on fire")}
