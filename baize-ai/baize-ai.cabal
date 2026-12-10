@@ -48,9 +48,14 @@ library
       Baize.Api.PiDecision
       Baize.Api.PiImage
       Baize.Api.PiMessages
+      Baize.Api.Shared.Classifier
       Baize.Api.Shared.CopilotHeaders
+      Baize.Api.Shared.JsonOperation
       Baize.Api.Shared.OpenAIPromptCache
+      Baize.Api.Shared.OpenRouterImages
+      Baize.Api.Shared.PiUsage
       Baize.Api.Shared.StrictToolLimits
+      Baize.Api.Shared.SystemOne
       Baize.Api.TypesafeSystemOne
       Baize.Auth
       Baize.Auth.Types
