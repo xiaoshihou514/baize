@@ -5,6 +5,7 @@ import qualified Baize.Test.AnthropicTests
 import qualified Baize.Test.AuthTests
 import qualified Baize.Test.BedrockTests
 import qualified Baize.Test.CatalogTests
+import qualified Baize.Test.CliTests
 import qualified Baize.Test.FauxTests
 import qualified Baize.Test.GoogleTests
 import qualified Baize.Test.ImagesClassifiersTests
@@ -26,6 +27,7 @@ main =
       , Baize.Test.AuthTests.tests
       , Baize.Test.BedrockTests.tests
       , Baize.Test.CatalogTests.tests
+      , Baize.Test.CliTests.tests
       , Baize.Test.FauxTests.tests
       , Baize.Test.GoogleTests.tests
       , Baize.Test.ImagesClassifiersTests.tests

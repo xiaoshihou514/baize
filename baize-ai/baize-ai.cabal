@@ -84,9 +84,11 @@ library
       Baize.Api.Shared.SystemOne
       Baize.Api.TypesafeSystemOne
       Baize.Auth
+      Baize.Auth.Codec
       Baize.Auth.Types
       Baize.CacheWarming
       Baize.Catalog
+      Baize.Cli
       Baize.EnvApiKeys
       Baize.ErrorBody
       Baize.Faux
@@ -199,8 +201,18 @@ library
     , stm
     , text >=2.0
     , time
+    , unix
 
 -- 可执行程序与测试必须以 -threaded 链接：取消与超时依赖阻塞的网络调用能被中断。
+executable baize-ai
+  import: shared
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+      base
+    , baize-ai
+  ghc-options: -threaded -rtsopts
+
 test-suite baize-ai-test
   import: shared
   default-extensions: DataKinds, KindSignatures
@@ -212,6 +224,7 @@ test-suite baize-ai-test
       Baize.Test.AuthTests
       Baize.Test.BedrockTests
       Baize.Test.CatalogTests
+      Baize.Test.CliTests
       Baize.Test.FauxTests
       Baize.Test.GoogleTests
       Baize.Test.ImagesClassifiersTests
@@ -233,6 +246,8 @@ test-suite baize-ai-test
     , bytestring
     , case-insensitive
     , containers
+    , directory
+    , filepath
     , http-client
     , http-types
     , network
@@ -240,4 +255,5 @@ test-suite baize-ai-test
     , tasty
     , tasty-hunit
     , text
+    , unix
   ghc-options: -threaded -rtsopts "-with-rtsopts=-N4"
