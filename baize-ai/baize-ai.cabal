@@ -30,6 +30,9 @@ library
   hs-source-dirs: src
   exposed-modules:
       Baize.Adapter
+      Baize.Api.Anthropic.Federation
+      Baize.Api.Anthropic.Request
+      Baize.Api.Anthropic.Threads
       Baize.Api.AnthropicMessages
       Baize.Api.AzureOpenAIResponses
       Baize.Api.BedrockConverseStream
