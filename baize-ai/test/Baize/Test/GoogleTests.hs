@@ -752,6 +752,7 @@ stopReasonTests =
         (fetch, _) <- constantFetch 200 sseHeaders [sseBody chunks]
         received <- newIORef []
         let observe event model = modifyIORef' received (++ [(event, modelInfoId model)])
+            withObserver :: StreamOptions ext -> StreamOptions ext
             withObserver options = (withBase (\b -> b {prApiKey = Just "test-api-key", prFetch = Just fetch}) options) {streamOnProviderStreamEvent = Just observe}
         google <- streamGoogleGenerativeAI plainModel helloContext (withObserver googleOptions) >>= streamResult
         vertex <- streamGoogleVertex plainVertexModel helloContext (withObserver vertexOptions) >>= streamResult
