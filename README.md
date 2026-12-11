@@ -23,19 +23,19 @@
 
 各适配器与上游的有意差异写在对应模块的开头注释里，跨模块的差异见 [docs/设计.md](docs/设计.md)。
 
-## 通过 Git 引入 0.2.0
+## 通过 Git 引入 0.2.1
 
-白泽 `0.2.0` 从 [Git 标签 `v0.2.0`](https://github.com/xiaoshihou514/baize/tree/v0.2.0) 分发，不需要在 Hackage 上安装白泽本身。使用 Cabal 时，把下面一段加到你项目的 `cabal.project`，保留原有的 `packages` 字段：
+白泽 `0.2.1` 从 [Git 标签 `v0.2.1`](https://github.com/xiaoshihou514/baize/tree/v0.2.1) 分发，不需要在 Hackage 上安装白泽本身。使用 Cabal 时，把下面一段加到你项目的 `cabal.project`，保留原有的 `packages` 字段：
 
 ```cabal
 source-repository-package
   type: git
   location: https://github.com/xiaoshihou514/baize.git
-  tag: v0.2.0
+  tag: v0.2.1
   subdir: baize-core baize-ai
 ```
 
-在你项目的 `.cabal` 文件中添加 `build-depends: baize-ai ^>=0.2.0`，然后运行 `cabal update` 和 `cabal build`。只用核心模块时，可以把 `subdir` 改成 `baize-core`，并依赖 `baize-core ^>=0.2.0`；如果直接导入核心模块，也应显式声明该依赖。需要锁定到具体提交时，可把 `tag` 的值换成该标签所指提交的完整哈希。
+在你项目的 `.cabal` 文件中添加 `build-depends: baize-ai ^>=0.2.1`，然后运行 `cabal update` 和 `cabal build`。只用核心模块时，可以把 `subdir` 改成 `baize-core`，并依赖 `baize-core ^>=0.2.1`；如果直接导入核心模块，也应显式声明该依赖。需要锁定到具体提交时，可把 `tag` 的值换成该标签所指提交的完整哈希。
 
 两个包均以 `GHC2024` 为默认语言，持续测试 GHC 9.12.4 与 9.14.2。这不会更改使用方项目自己的默认语言。
 
@@ -114,6 +114,50 @@ main = do
 
 如需边接收边更新界面，改用 `streamSimple`，再用 `collectEvents` 逐个处理事件；它在流终止后返回最终的 `AssistantMessage`。每个 `EvBlock` 的 `blockPartial` 都是当时的不可变消息快照，可直接保留。准备请求失败时可能只收到 `EvError`，没有 `EvStart`。同一条流只应交给一个事件消费者；只需要最终消息时可以调用 `streamResult`，它不消费事件。
 
+### 接入不要求密钥的本地 OpenAI 兼容服务
+
+对于本机反向代理、vLLM、llama.cpp 或 Ollama，填入实际模型编号和基础网址（一般以 `/v1` 结尾，不含 `/chat/completions`）。以下程序在服务不要求认证时不会发出 `Authorization` 请求头：
+
+```haskell
+{-# LANGUAGE GHC2024 #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+import Baize.AI
+import Baize.Api.OpenAICompletions (openAICompletionsKeylessApi)
+import Baize.Compat (MaxTokensField (MaxTokens), OpenAICompletionsCompat (..), emptyOpenAICompletionsCompat)
+
+main :: IO ()
+main = do
+  models <- createModels defaultCreateModelsOptions
+  let providerId' = "local"
+      fields = (chatModelFields "替换成服务中的模型编号" providerId' "http://127.0.0.1:8000/v1")
+        { mfContextWindow = 8192, mfMaxTokens = 1024 }
+      compat = emptyOpenAICompletionsCompat
+        { ocSupportsStore = Just False
+        , ocSupportsUsageInStreaming = Just False
+        , ocMaxTokensField = Just MaxTokens
+        }
+      model = KnownModel WOpenAICompletions (Just compat) fields
+      auth = ApiKeyOnly (keylessAuth "本地服务")
+      chat = ChatByApi [someChatApi openAICompletionsKeylessApi] mempty
+      context = Context Nothing [MUser (UserMessage (UserText "你好") 0)] []
+  provider <- createProvider (createProviderOptions providerId' auth chat)
+    { cpModels = [AnyChat (someModelOf model)] }
+  setProvider models provider
+  reply <- completeSimple models model context (plainRequest simpleStreamOptions)
+  case amErrorMessage reply of
+    Just err -> print err
+    Nothing -> print [txText text | AText text <- amContent reply]
+```
+
+示例关闭了服务可能不支持的 `store` 与流式用量字段，并使用 `max_tokens`；请按服务支持情况和模型的实际限制调整。需要认证的服务应选择 `openAICompletionsApi` 和 `ApiKeyOnly (envApiKeyAuth "服务密钥" ["MY_COMPAT_API_KEY"])`，不要填占位密钥。`keylessAuth` 只声明提供商已配置，不会让默认适配器跳过认证检查；必须同时显式选择 `openAICompletionsKeylessApi`。两种补全实现都保留请求选项中显式提供的 `Authorization`，不区分头名的大小写。
+
+### 思考等级、Gemini 和传输
+
+- **设定思考等级。** `mfReasoning = False` 时，简化接口不启用思考；设为 `True` 后，`xhigh` 和 `max` 仍需在 `mfThinkingLevelMap` 中显式映射为服务接受的字符串。例如提供商确实接受这两个原值时，可设 `mfThinkingLevelMap = Just (Map.fromList [(MTLLevel TLXhigh, Just "xhigh"), (MTLLevel TLMax, Just "max")])`（`import qualified Data.Map.Strict as Map`）。用 `seReasoning = Just TLXhigh` 请求该等级；未支持的等级会换成可用等级，通常是 `high`，而不是原样发出。
+- **选择 Gemini 接口。** 直连 Google 时优先用内置 `google` 提供商和 `GEMINI_API_KEY`，原生接口负责思考签名。经兼容接口调用时，白泽可回传服务在 `tool_calls[].extra_content.google.thought_signature` 中原样提供的签名，仅限同一模型和兼容端点；网关如果不传这个字段，白泽不能补造。原生 `generateContent` 的 429 若带 `RetryInfo`，会在重试等待时间超过 `prMaxRetryDelayMs`（默认 60000 毫秒）时立即报错。应用可通过 `prOnResponse` 观察每次 HTTP 响应及状态；若不希望客户端重试，可设 `prMaxRetries = Just 0`。
+- **排查 TLS 握手。** `peer does not support Extended Main Secret` 表示服务端不支持 TLS 扩展主密钥（EMS）。这来自默认 HTTP 管理器依赖的 TLS 库；优先更新服务端的 TLS 配置或反向代理，不要降低默认 TLS 的安全性。如果应用已有正确配置的连接管理器（例如使用组织的可信证书和代理），可以 `import Baize.Http (fetchWithManager)`，把 `prFetch` 设为 `Just (fetchWithManager manager)`，其余请求与取消流程不变。直接构造自定义 `Fetch` 也可经同一入口传入。
+
 ## 测试
 
 `cabal test all` 默认运行以下两套离线测试：各服务的 HTTP 请求由注入的假传输回放，部分 OAuth 测试仅使用本机回环连接。在线套件没有显式配置时直接跳过。
@@ -127,16 +171,16 @@ main = do
 
 ### 在线集成测试
 
-`baize-ai-integration` 移植了上游的流式回复与用量、工具调用及结果回传、请求取消等场景。它默认跳过，不访问网络；只有显式设置 `BAIZE_LIVE_BASE_URL` 才发送短请求。以下命令使用本机反代，顺序运行用例：
+`baize-ai-integration` 移植了上游的流式回复与用量、工具调用及结果回传、请求取消等场景。它默认跳过，不访问网络；只有显式设置 `BAIZE_LIVE_BASE_URL` 才会运行所配置的用例。以下命令用 Chat Completions 测试无需认证的本机反代：
 
 ```bash
-BAIZE_LIVE_BASE_URL=http://127.0.0.1:10100 \
+BAIZE_LIVE_BASE_URL=http://127.0.0.1:10100 BAIZE_LIVE_OPENAI_API=completions \
   cabal test baize-ai-integration --test-show-details=direct --test-options='--num-threads=1'
 ```
 
 默认用 Anthropic Messages 请求 `anthropic/claude-haiku-5-5`，用 OpenAI Responses 请求 `gpt-5.6-luna`。可用 `BAIZE_LIVE_ANTHROPIC_MODEL`、`BAIZE_LIVE_OPENAI_MODEL` 指定其它标识；把 `BAIZE_LIVE_OPENAI_API` 设为 `completions` 可改测 Chat Completions。若两个协议的反代地址不同，可分别设置 `BAIZE_LIVE_ANTHROPIC_BASE_URL` 和 `BAIZE_LIVE_OPENAI_BASE_URL`；地址末尾可有可无 `/v1`。
 
-只在反代需要认证时设置 `BAIZE_LIVE_ANTHROPIC_API_KEY`、`BAIZE_LIVE_OPENAI_API_KEY`。套件不读取常用密钥环境变量或 `auth.json`；未提供专用密钥时使用测试占位值。在线请求可能计费，不包含大上下文、缓存预热或第三方登录用例。
+套件只读取 `BAIZE_LIVE_ANTHROPIC_API_KEY`、`BAIZE_LIVE_OPENAI_API_KEY` 作为密钥，不会读取常用密钥环境变量或 `auth.json`。Anthropic Messages 和 OpenAI Responses 缺少对应密钥便跳过；选择 Chat Completions 时，缺少密钥则测试真正的无认证请求。在线请求可能计费，不包含大上下文、缓存预热或第三方登录用例。
 
 ## 许可证
 

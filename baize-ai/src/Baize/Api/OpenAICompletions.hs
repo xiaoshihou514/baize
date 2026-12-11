@@ -14,6 +14,7 @@
 -- 请求体见 "Baize.Api.OpenAICompletions.Params"，推理回放数据见 "Baize.Api.OpenAICompletions.Reasoning"。
 module Baize.Api.OpenAICompletions
   ( openAICompletionsApi
+  , openAICompletionsKeylessApi
   , streamOpenAICompletions
   , streamOpenAICompletionsSimple
   , chatCompletionsUrl
@@ -34,7 +35,7 @@ import Baize.ErrorBody (maxProviderErrorBodyChars, truncateErrorText)
 import Baize.Errors (failWith)
 import Baize.EventStream
 import Baize.Fetch (HttpResponse)
-import Baize.Headers (hasHeader, providerHeadersToRecord)
+import Baize.Headers (providerHeadersToRecord)
 import Baize.Http.Status (HttpStatusError (..))
 import Baize.Identity (ClientIdentityTarget (..), getIdentityHeaders)
 import Baize.Json (JsonObject, JsonValue, ToolArguments (..))
@@ -63,12 +64,23 @@ import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as T
 
--- | OpenAI Chat Completions 的实现。
+-- | 要求密钥或认证请求头的 OpenAI Chat Completions 实现。
 openAICompletionsApi :: ChatApi 'OpenAICompletions
-openAICompletionsApi =
+openAICompletionsApi = openAICompletionsApiWith RequireAuth
+
+-- | 允许在没有密钥或认证请求头时请求显式配置的网址。只用于明确无需认证的兼容服务；
+-- 与模型集合一起使用时，可为提供商选用 @ApiKeyOnly (keylessAuth ...)@。
+-- 不生成占位认证；仍按通常的优先级应用显式密钥和请求头。
+openAICompletionsKeylessApi :: ChatApi 'OpenAICompletions
+openAICompletionsKeylessApi = openAICompletionsApiWith AllowKeyless
+
+data CompletionsAuth = RequireAuth | AllowKeyless
+
+openAICompletionsApiWith :: CompletionsAuth -> ChatApi 'OpenAICompletions
+openAICompletionsApiWith auth =
   ChatApi
-    { chatStream = streamOpenAICompletions
-    , chatStreamSimple = streamOpenAICompletionsSimple
+    { chatStream = streamOpenAICompletionsWith auth
+    , chatStreamSimple = streamOpenAICompletionsSimpleWith auth
     , chatFetchDeferred = Nothing
     , chatCancelDeferred = Nothing
     }
@@ -128,7 +140,10 @@ replaySignature replay = case (rpDetails replay, rpOpaque replay) of
 
 -- | 以 Chat Completions 的完整选项流式请求。
 streamOpenAICompletions :: Model 'OpenAICompletions -> TranscriptContext -> ApiStreamOptions 'OpenAICompletions -> IO (EventStream 'Pending)
-streamOpenAICompletions model context options =
+streamOpenAICompletions = streamOpenAICompletionsWith RequireAuth
+
+streamOpenAICompletionsWith :: CompletionsAuth -> Model 'OpenAICompletions -> TranscriptContext -> ApiStreamOptions 'OpenAICompletions -> IO (EventStream 'Pending)
+streamOpenAICompletionsWith auth model context options =
   runAdapter model base Nothing $ \adapter sink -> do
     replay <- newIORef (Replay Nothing Nothing Nothing)
     run adapter sink replay `catch` \(e :: SomeException) -> do
@@ -145,14 +160,14 @@ streamOpenAICompletions model context options =
     messages = transcriptMessages normalized
 
     run adapter sink replay = do
-      apiKey <- clientApiKey
-      grammarToolInputProperties <-
-        either failWith pure (createGrammarToolInputProperties (getDeclaredTools messages) (rcSupportsOpenAIGrammarTools compat))
       cacheRetention <- fromMaybe CacheShort <$> resolveCacheRetention (streamCacheRetention options) (prEnv base) (Just CacheShort)
       let cacheSessionId = if cacheRetention == CacheNone then Nothing else streamSessionId options
+          headers = requestHeaders adapter cacheSessionId
+      ensureAuth headers
+      grammarToolInputProperties <-
+        either failWith pure (createGrammarToolInputProperties (getDeclaredTools messages) (rcSupportsOpenAIGrammarTools compat))
       params <- buildParams model normalized options compat cacheRetention grammarToolInputProperties
       payload <- applyPayloadHook adapter (Object params)
-      let headers = requestHeaders adapter apiKey cacheSessionId
       response <- openRequest adapter headers payload
       output <- startResponse sink
       state <- newIORef initialState
@@ -165,17 +180,24 @@ streamOpenAICompletions model context options =
             Just chunk -> handleChunk output state replay grammarToolInputProperties chunk >> pure True
       finishStream adapter output state replay
 
-    -- SDK 要求 API 密钥；只有请求头已经带了认证时才用占位值。
-    clientApiKey = case prApiKey base of
-      Just key | not (T.null key) -> pure key
-      _
-        | hasHeader [prHeaders base] "authorization" || hasHeader [prHeaders base] "cf-aig-authorization" -> pure "unused"
-        | otherwise -> failWith ("No API key for provider: " <> modelProviderOf model)
+    apiKey = case prApiKey base of
+      Just key | not (T.null (T.strip key)) -> Just key
+      _ -> Nothing
 
-    requestHeaders adapter apiKey cacheSessionId =
+    -- 只认合并后实际存在的认证请求头；Cloudflare 网关凭据不需要另造一个 Bearer 值。
+    ensureAuth headers
+      | isJust apiKey || any isAuthHeader headers = pure ()
+      | otherwise = case auth of
+          RequireAuth -> failWith ("No API key for provider: " <> modelProviderOf model)
+          AllowKeyless -> when (T.null (T.strip (modelBaseUrlOf model))) $
+            failWith "An explicit base URL is required for unauthenticated Chat Completions"
+    isAuthHeader (name, value) =
+      T.toLower name `elem` ["authorization", "cf-aig-authorization"] && not (T.null (T.strip value))
+
+    requestHeaders adapter cacheSessionId =
       fromMaybe [] $
         providerHeadersToRecord
-          [ Just (headerSet [("Accept", "application/json"), ("Content-Type", "application/json"), ("Authorization", "Bearer " <> apiKey)])
+          [ Just (headerSet ([("Accept", "application/json"), ("Content-Type", "application/json")] ++ [("Authorization", "Bearer " <> key) | Just key <- [apiKey]]))
           , Just (headerSet (getIdentityHeaders (ClientIdentityTarget (modelProviderOf model) (modelBaseUrlOf model)) (prIdentity (adapterOptions adapter))))
           , Just (headerSet (modelHeadersOf model))
           , Just (headerSet copilotHeaders)
@@ -352,6 +374,7 @@ streamOpenAICompletions model context options =
             Just text -> Just text
             Nothing -> custom >>= stringIn "name"
           isCustom = isJust custom && isNothing function
+          thoughtSignature = captureGoogleToolSignature (modelBaseUrlOf model) call
       before <- readIORef state
       let existing = case streamIndex >>= (`Map.lookup` ssToolsByIndex before) of
             Just index -> Just index
@@ -362,7 +385,7 @@ streamOpenAICompletions model context options =
           -- 模型编造了不认识的工具时，"input" 至少给它的输入一个落脚处。
           let customProperty = if isCustom then Just (Map.findWithDefault "input" (fromMaybe "" name) grammarToolInputProperties) else Nothing
               arguments = maybe KeyMap.empty (\property -> KeyMap.singleton (Key.fromText property) (String "")) customProperty
-          index <- openToolCall output (ToolCall (fromMaybe "" callId) (fromMaybe "" name) arguments Nothing Nothing Nothing)
+          index <- openToolCall output (ToolCall (fromMaybe "" callId) (fromMaybe "" name) arguments thoughtSignature Nothing Nothing)
           let input = maybe (JsonInput newToolCallArguments) (\property -> CustomInput property emptyGrammarToolInputJsonBuffer) customProperty
           modifyIORef' state \s ->
             s
@@ -384,6 +407,9 @@ streamOpenAICompletions model context options =
         tool
           { tcId = if T.null (tcId tool) then fromMaybe "" callId else tcId tool
           , tcName = if T.null (tcName tool) then fromMaybe "" name else tcName tool
+          , tcThoughtSignature = case tcThoughtSignature tool of
+              Just previous -> Just previous
+              Nothing -> thoughtSignature
           }
       -- 先前按 JSON 开始的调用后来以 custom 形式到达：换成语法工具的输入。
       current <- currentToolCall output index
@@ -608,8 +634,11 @@ withRawMetadata errorField message = case errorField >>= orderedMember "metadata
 
 -- | 统一接口：思考等级钳制到模型支持的等级后作为推理努力等级，工具选择与预算原样传下。
 streamOpenAICompletionsSimple :: Model 'OpenAICompletions -> TranscriptContext -> SimpleStreamOptions -> IO (EventStream 'Pending)
-streamOpenAICompletionsSimple model context options =
-  streamOpenAICompletions model context (mapStreamOptions (const extra) base)
+streamOpenAICompletionsSimple = streamOpenAICompletionsSimpleWith RequireAuth
+
+streamOpenAICompletionsSimpleWith :: CompletionsAuth -> Model 'OpenAICompletions -> TranscriptContext -> SimpleStreamOptions -> IO (EventStream 'Pending)
+streamOpenAICompletionsSimpleWith auth model context options =
+  streamOpenAICompletionsWith auth model context (mapStreamOptions (const extra) base)
   where
     base = buildBaseOptions model (transcriptMessages context) (prApiKey (streamBase options)) options
     simple = streamExtra options

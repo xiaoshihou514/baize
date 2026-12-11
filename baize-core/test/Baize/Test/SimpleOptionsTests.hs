@@ -24,6 +24,13 @@ tests =
     , adjustMaxTokensTests
     , samplingParamsTests
     , baseOptionsTests
+    , testCase "chatModelFields 生成可覆盖的聊天模型默认字段" do
+        let fields = chatModelFields "local-model" "local" "http://127.0.0.1:8000/v1"
+        (mfId fields, mfName fields, mfProvider fields, mfBaseUrl fields)
+          @?= ("local-model", "local-model", "local", "http://127.0.0.1:8000/v1")
+        (mfInput fields, mfCost fields, mfReasoning fields, mfThinkingLevelMap fields)
+          @?= ([TextModality], zeroCost, False, Nothing)
+        (mfContextWindow fields, mfMaxTokens fields) @?= (8192, 1024)
     ]
 
 window :: Int

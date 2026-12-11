@@ -223,10 +223,12 @@ convertAssistant model compat grammarToolInputProperties assistant = do
       Nothing ->
         pure
           ( A.object
-              [ "id" .= tcId call
-              , "type" .= ("function" :: Text)
-              , "function" .= A.object ["name" .= tcName call, "arguments" .= jsonStringify (Object (tcArguments call))]
-              ]
+              ( [ "id" .= tcId call
+                , "type" .= ("function" :: Text)
+                , "function" .= A.object ["name" .= tcName call, "arguments" .= jsonStringify (Object (tcArguments call))]
+                ]
+                  ++ ["extra_content" .= extra | Just extra <- [tcThoughtSignature call >>= replayGoogleToolSignature (modelBaseUrlOf model)]]
+              )
           )
 
 -- 一条助手消息的推理回放数据：第一个 reasoning_details（旧会话里是工具调用上的加密细节），

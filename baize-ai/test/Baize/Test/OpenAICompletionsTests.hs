@@ -10,6 +10,7 @@ import Baize.Api.OpenAICompletions.Compat
 import Baize.Api.OpenAICompletions.Messages (convertMessages)
 import Baize.Api.OpenAICompletions.OrderedJson (parseOrderedJsonText)
 import Baize.Api.OpenAICompletions.Reasoning
+import Baize.Auth (ProviderAuth (ApiKeyOnly), envApiKeyAuth, keylessAuth)
 import Baize.Codec (decodeModelCatalog)
 import Baize.Compat
 import Baize.Cost
@@ -17,7 +18,9 @@ import Baize.EventStream
 import Baize.Fetch
 import Baize.Json (JsonObject)
 import Baize.ModelSchema
+import Baize.Models (complete, completeSimple, createModels, defaultCreateModelsOptions, plainRequest, setProvider)
 import Baize.Options
+import Baize.Provider (ChatApi (..), ChatImpl (ChatByApi), CreateProviderOptions (cpModels), createProvider, createProviderOptions, someChatApi)
 import Baize.Retry (isRetryableAssistantError)
 import Baize.Test.Support
 import Baize.Thinking (getSupportedThinkingLevels)
@@ -285,6 +288,8 @@ tests =
     "OpenAI Chat Completions"
     [ signatureTests
     , requestTests
+    , keylessTests
+    , googleToolSignatureTests
     , retryTests
     , responseTests
     , stopReasonTests
@@ -389,6 +394,17 @@ requestTests =
         captured <- direct defaultBody model hi (setBase \b -> b {prApiKey = Nothing, prHeaders = Just (ProviderHeaders [("Authorization", Just "Bearer upstream")])})
         amStopReason (capMessage captured) @?= StopStop
         capHeader "authorization" captured @?= Just "Bearer upstream"
+    , testCase "使用 Cloudflare 网关凭据时不发送虚假 Bearer" do
+        model <- asCompletions "openai" "gpt-4o-mini"
+        captured <- direct defaultBody model hi (setBase \b -> b {prApiKey = Nothing, prHeaders = Just (ProviderHeaders [("CF-AIG-Authorization", Just "Bearer gateway")])})
+        amStopReason (capMessage captured) @?= StopStop
+        capHeader "cf-aig-authorization" captured @?= Just "Bearer gateway"
+        capHeader "authorization" captured @?= Nothing
+    , testCase "被抑制的认证头不算已配置" do
+        model <- asCompletions "openai" "gpt-4o-mini"
+        captured <- direct defaultBody model hi (setBase \b -> b {prApiKey = Nothing, prHeaders = Just (ProviderHeaders [("Authorization", Just "Bearer upstream"), ("authorization", Nothing)])})
+        amErrorMessage (capMessage captured) @?= Just "No API key for provider: openai"
+        length (capRequests captured) @?= 0
     , testCase "compat.vllmPriority 作为顶层 priority 发送" do
         model <- asCompletions "openai" "gpt-4o-mini"
         body <- payloadOf (withCompat (compatWith \c -> c {ocVllmPriority = Just 10}) model) (contextOf (Just "sys") [user "hi"] []) id
@@ -423,6 +439,82 @@ requestTests =
         amStopReason (capMessage captured) @?= StopError
         amErrorMessage (capMessage captured) @?= Just "Provider returned error\nupstream timeout"
     ]
+
+keylessTests :: TestTree
+keylessTests =
+  testGroup
+    "无认证的兼容服务"
+    [ testCase "模型集合的完整与简化接口都发送不含认证头的请求" do
+        let auth = ApiKeyOnly (keylessAuth "Local")
+        forM_ [False, True] $ \isSimple -> do
+          captured <- fromCollection isSimple auth openAICompletionsKeylessApi id
+          amStopReason (capMessage captured) @?= StopStop
+          map recordedUrl (capRequests captured) @?= ["http://127.0.0.1:8000/v1/chat/completions"]
+          capHeader "authorization" captured @?= Nothing
+          capHeader "cf-aig-authorization" captured @?= Nothing
+          field "model" (capBody captured) @?= Just "local-model"
+    , testCase "缺失配置仍拒绝；不改变默认适配器的认证要求" do
+        let missing = ApiKeyOnly (envApiKeyAuth "Local" [])
+            keyless = ApiKeyOnly (keylessAuth "Local")
+        missingCapture <- fromCollection True missing openAICompletionsKeylessApi id
+        defaultCapture <- fromCollection True keyless openAICompletionsApi id
+        forM_ [missingCapture, defaultCapture] $ \captured -> do
+          amStopReason (capMessage captured) @?= StopError
+          length (capRequests captured) @?= 0
+    , testCase "显式请求头覆盖密钥；请求头也可明确删除认证" do
+        let auth = ApiKeyOnly (keylessAuth "Local")
+            withHeader value base = base {prApiKey = Just "real-key", prHeaders = Just (ProviderHeaders [("AUTHORIZATION", value)])}
+        explicit <- fromCollection True auth openAICompletionsKeylessApi (withHeader (Just "Custom explicit"))
+        capHeader "authorization" explicit @?= Just "Custom explicit"
+        withKey <- fromCollection False auth openAICompletionsKeylessApi (\base -> base {prApiKey = Just "real-key"})
+        capHeader "authorization" withKey @?= Just "Bearer real-key"
+        suppressed <- fromCollection True auth openAICompletionsKeylessApi (withHeader Nothing)
+        amStopReason (capMessage suppressed) @?= StopStop
+        capHeader "authorization" suppressed @?= Nothing
+    , testCase "没有明确的网址时，不回退到 OpenAI 官方地址发送无认证请求" do
+        (fetch, recorded) <- fakeFetch 200 [] defaultBody
+        let model = customModel "local" "local-model" ""
+        result <- chatStream openAICompletionsKeylessApi model hi (setBase (\base -> base {prApiKey = Nothing}) (directOptions fetch)) >>= streamResult
+        amStopReason result @?= StopError
+        length <$> readIORef recorded >>= (@?= 0)
+    ]
+  where
+    fromCollection isSimple auth api adjust = do
+      (fetch, recorded) <- fakeFetch 200 [("content-type", "text/event-stream")] defaultBody
+      let model = KnownModel WOpenAICompletions Nothing (chatModelFields "local-model" "local" "http://127.0.0.1:8000/v1")
+          context = Context Nothing [user "Hi"] []
+          base = adjust defaultRequestOptions {prFetch = Just fetch}
+      models <- createModels defaultCreateModelsOptions
+      provider <- createProvider (createProviderOptions "local" auth (ChatByApi [someChatApi api] Map.empty)) {cpModels = [AnyChat (someModelOf model)]}
+      setProvider models provider
+      message <-
+        if isSimple
+          then completeSimple models model context (plainRequest simpleStreamOptions {streamBase = base})
+          else complete models model context (plainRequest (streamOptions noExtra) {streamBase = base})
+      Captured message <$> readIORef recorded
+
+googleToolSignatureTests :: TestTree
+googleToolSignatureTests =
+  testCase "Gemini 工具调用签名按流下标保留，只向同一端点的同一模型原样回传" do
+    let model = customModel "google-compatible" "gemini" "https://example.test/v1beta/openai"
+        context = contextOf Nothing [user "Read a file and ping"] [readTool, pingTool]
+        events =
+          [ "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"read-1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"file\\\"}\"},\"extra_content\":{\"google\":{\"thought_signature\":\"c2ln+/==\"}}},{\"index\":1,\"id\":\"ping-1\",\"function\":{\"name\":\"ping\",\"arguments\":\"{\\\"ok\\\":true}\"}}]}}]}"
+          , "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"extra_content\":{\"google\":{\"thought_signature\":\"c2lnMQ==\"}}}]},\"finish_reason\":\"tool_calls\"}]}"
+          ]
+    first <- direct [rawSse events] model context id
+    let result = capMessage first
+        signatures = [tcThoughtSignature call | AToolCall call <- amContent result]
+        follow = contextOf Nothing [user "Read a file and ping", MAssistant result, toolResult "read-1" "read" [textBlock "read"], toolResult "ping-1" "ping" [textBlock "pong"]] [readTool, pingTool]
+        replay body = map (at ["extra_content", "google", "thought_signature"]) (listOf (firstAssistant body >>= field "tool_calls"))
+    amStopReason result @?= StopToolUse
+    length (filter isJust signatures) @?= 2
+    same <- payloadOf model follow id
+    replay same @?= [Just "c2ln+/==", Just "c2lnMQ=="]
+    different <- payloadOf (withFields (\f -> f {mfId = "another-model"}) model) follow id
+    replay different @?= [Nothing, Nothing]
+    differentEndpoint <- payloadOf (withFields (\f -> f {mfBaseUrl = "https://another.example.test/v1beta/openai"}) model) follow id
+    replay differentEndpoint @?= [Nothing, Nothing]
 
 -- 依次返回给定状态与响应头的传输；最后一个响应是成功的流。
 sequenceFetch :: [(Int, [(Text, Text)], B.ByteString)] -> IO (Fetch, IORef Int)

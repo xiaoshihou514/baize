@@ -76,6 +76,7 @@ module Baize.Types
   , classifierApiText
   , classifierApiFromText
   , ModelFields (..)
+  , chatModelFields
   , Model (..)
   , modelFields
   , mapModelFields
@@ -117,7 +118,7 @@ import Baize.Api (ApiKind (..), ApiWitness (..), BuiltinApi, KnownApi (..), same
 import Baize.Compat (CompatFor, SystemOneCompat, compatEqualsW, compatShowW)
 import Baize.Diagnostic (AssistantMessageDiagnostic)
 import Baize.Json (JsonObject, JsonValue)
-import Baize.ModelSchema (ModelCost, ModelInputLimits, ModelPromptCache, ModelThinkingLevel, Modality, ThinkingLevelMap)
+import Baize.ModelSchema (ModelCost, ModelInputLimits, ModelPromptCache, ModelThinkingLevel, Modality (TextModality), ThinkingLevelMap, zeroCost)
 import Data.List (find)
 import Data.Maybe (fromMaybe)
 import Data.Map.Strict (Map)
@@ -683,6 +684,7 @@ data ModelFields = ModelFields
   , mfReasoning :: !Bool
   , mfThinkingLevelMap :: Maybe ThinkingLevelMap
   -- ^ 白泽思考等级到提供商值的映射。缺席的等级用提供商默认值；Nothing 表示不支持。
+  -- @xhigh@ 与 @max@ 例外：必须有显式的字符串映射才算支持，且模型必须启用『mfReasoning』。
   , mfPromptCache :: Maybe ModelPromptCache
   -- ^ 各保留档的提示缓存寿命；提供商的缓存行为未知时不设置。
   , mfContextWindow :: !Int
@@ -696,6 +698,31 @@ data ModelFields = ModelFields
 deriving instance Eq ModelFields
 
 deriving instance Show ModelFields
+
+-- | 由模型编号、提供商编号、基础网址构造聊天模型字段。名称默认为编号；仅文本输入、
+-- 不启用推理、成本为零。上下文窗口和输出上限分别暂取 8192 和 1024 个词元，
+-- 请用记录更新填入实际模型的限制及能力。
+chatModelFields :: Text -> Text -> Text -> ModelFields
+chatModelFields modelId provider baseUrl =
+  ModelFields
+    { mfId = modelId
+    , mfName = modelId
+    , mfProvider = provider
+    , mfBaseUrl = baseUrl
+    , mfInput = [TextModality]
+    , mfInputLimits = Nothing
+    , mfCost = zeroCost
+    , mfHeaders = []
+    , mfRank = Nothing
+    , mfLabel = Nothing
+    , mfReasoning = False
+    , mfThinkingLevelMap = Nothing
+    , mfPromptCache = Nothing
+    , mfContextWindow = 8192
+    , mfMaxTokens = 1024
+    , mfSamplingParams = Nothing
+    , mfSamplingParamsByThinkingLevel = Nothing
+    }
 
 -- | 聊天模型：可用于流式请求。类型参数是它的 API 标记，决定它接受哪种选项与兼容性设置。
 --

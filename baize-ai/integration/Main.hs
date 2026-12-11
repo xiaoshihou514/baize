@@ -5,12 +5,13 @@ module Main (main) where
 import Baize.Abort (abort, controllerSignal, isAborted, newAbortController, throwIfAborted)
 import Baize.Api (ApiWitness (..))
 import Baize.Api.AnthropicMessages (streamAnthropicMessages)
-import Baize.Api.OpenAICompletions (streamOpenAICompletions)
+import Baize.Api.OpenAICompletions (openAICompletionsKeylessApi, streamOpenAICompletions)
 import Baize.Api.OpenAIResponses (streamOpenAIResponses)
 import Baize.EventStream (EventStream, StreamPhase (Pending), drainEvents)
 import Baize.Fetch (Fetch (..), HttpRequest (requestSignal))
-import Baize.ModelSchema (CacheRetention (CacheNone), Modality (TextModality), zeroCost)
+import Baize.ModelSchema (CacheRetention (CacheNone))
 import Baize.Options
+import Baize.Provider (chatStream)
 import Baize.Types
 import Control.Exception (finally)
 import Control.Monad (forM_, when)
@@ -18,7 +19,7 @@ import qualified Data.Aeson as A
 import qualified Data.Aeson.KeyMap as KM
 import Data.Char (isControl, isSpace)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Encoding (encodeUtf8)
@@ -32,7 +33,7 @@ import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, test
 data Target = Target
   { targetUrl :: Text
   , targetModel :: Text
-  , targetKey :: Text
+  , targetKey :: Maybe Text
   }
 
 main :: IO ()
@@ -45,15 +46,16 @@ main = do
       anthropic <- loadTarget base "ANTHROPIC" "anthropic/claude-haiku-5-5"
       openai <- loadTarget base "OPENAI" "gpt-5.6-luna"
       openAIAPI <- fromMaybe "responses" <$> envText "BAIZE_LIVE_OPENAI_API"
+      anthropicTests <- if isJust (targetKey anthropic)
+        then pure [adapterTests "anthropic-messages" anthropic (anthropicRequest anthropic)]
+        else [] <$ putStrLn "跳过 Anthropic Messages：未设置 BAIZE_LIVE_ANTHROPIC_API_KEY。"
       openAITests <- case openAIAPI of
-        "responses" -> pure (adapterTests "openai-responses" openai (responsesRequest openai))
-        "completions" -> pure (adapterTests "openai-completions" openai (completionsRequest openai))
+        "responses" | isJust (targetKey openai) -> pure [adapterTests "openai-responses" openai (responsesRequest openai)]
+        "responses" -> [] <$ putStrLn "跳过 OpenAI Responses：未设置 BAIZE_LIVE_OPENAI_API_KEY。"
+        "completions" -> pure [adapterTests "openai-completions" openai (completionsRequest openai)]
         _ -> die "BAIZE_LIVE_OPENAI_API 只能为 responses 或 completions。"
-      defaultMain $
-        testGroup "baize-ai-integration"
-          [ adapterTests "anthropic-messages" anthropic (anthropicRequest anthropic)
-          , openAITests
-          ]
+      let suites = anthropicTests ++ openAITests
+      when (not (null suites)) (defaultMain (testGroup "baize-ai-integration" suites))
 
 envText :: String -> IO (Maybe Text)
 envText name = do
@@ -79,8 +81,8 @@ loadTarget base provider defaultModel = do
   override <- envText urlName
   targetUrl <- maybe (pure base) (baseWithoutVersion urlName) override
   targetModel <- fromMaybe defaultModel <$> envText modelName
-  targetKey <- fromMaybe "baize-live-test-placeholder" <$> envText keyName
-  forM_ [(modelName, targetModel), (keyName, targetKey)] $ \(name, value) ->
+  targetKey <- envText keyName
+  forM_ ((modelName, targetModel) : [(keyName, key) | Just key <- [targetKey]]) $ \(name, value) ->
     when (T.any (\c -> isSpace c || isControl c) value) $
       die (name <> " 不得包含空白或控制字符。")
   pure Target {targetUrl, targetModel, targetKey}
@@ -88,24 +90,9 @@ loadTarget base provider defaultModel = do
 -- 外部模型目录和通用认证都不参与：测试只使用显式选定的模型、网址和凭据。
 liveModelFields :: Target -> Text -> Text -> ModelFields
 liveModelFields Target {targetModel} provider url =
-  ModelFields
-    { mfId = targetModel
-    , mfName = targetModel
-    , mfProvider = provider
-    , mfBaseUrl = url
-    , mfInput = [TextModality]
-    , mfInputLimits = Nothing
-    , mfCost = zeroCost
-    , mfHeaders = []
-    , mfRank = Nothing
-    , mfLabel = Nothing
-    , mfReasoning = False
-    , mfThinkingLevelMap = Nothing
-    , mfPromptCache = Nothing
-    , mfContextWindow = 32_000
+  (chatModelFields targetModel provider url)
+    { mfContextWindow = 32_000
     , mfMaxTokens = toolReplyTokenLimit
-    , mfSamplingParams = Nothing
-    , mfSamplingParamsByThinkingLevel = Nothing
     }
 
 data ToolMode = DefaultTools | RequireTool | DisableTools
@@ -125,7 +112,7 @@ liveRequest Target {targetKey} start choose mode context configure =
     (streamOptions (choose mode))
       { streamBase = configure $
           defaultRequestOptions
-            { prApiKey = Just targetKey
+             { prApiKey = targetKey
             , prMaxRetries = Just 0
             , prTimeoutMs = Just 30_000
             }
@@ -156,8 +143,11 @@ responsesRequest target = liveRequest target (streamOpenAIResponses model . norm
       DisableTools -> Just ResponseToolNone
 
 completionsRequest :: Target -> LiveRequest
-completionsRequest target = liveRequest target (streamOpenAICompletions model . normalizeContext) choose
+completionsRequest target = liveRequest target (start model . normalizeContext) choose
   where
+    start = case targetKey target of
+      Just _ -> streamOpenAICompletions
+      Nothing -> chatStream openAICompletionsKeylessApi
     model = KnownModel WOpenAICompletions Nothing (liveModelFields target "openai" (targetUrl target <> "/v1"))
     choose mode = (emptyApiExtra WOpenAICompletions) {ocpToolChoice = toolChoice mode}
     toolChoice = \case
@@ -289,7 +279,7 @@ runSuccessful Target {targetModel, targetKey} request mode expected context = do
       traverse onlyBlock middle >>= \blocks -> pure (blocks, final)
     _ -> assertFailure ("预期开始、内容、结束事件：" <> show (map streamEventName events))
   where
-    redact = T.replace targetKey "<已隐藏>"
+    redact = maybe id (`T.replace` "<已隐藏>") targetKey
     onlyBlock (EvBlock block) = pure block
     onlyBlock event = assertFailure ("流中部出现非内容事件：" <> T.unpack (streamEventName event))
 

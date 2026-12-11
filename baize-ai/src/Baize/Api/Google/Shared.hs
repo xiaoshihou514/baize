@@ -68,14 +68,16 @@ import Baize.Types
 import Baize.Validation.JsText (jsStringLiteral, jsTrim)
 import Baize.Validation.Regex (JsRegex, jsRegex, regexTest)
 import Control.Exception
+import Control.Monad (guard)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Char (isAlphaNum, isAsciiLower, isAsciiUpper, isDigit)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes, fromMaybe, isJust)
+import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Read as TR
 
 -- 思考等级
@@ -671,7 +673,8 @@ retryOnStatus config action =
 
 -- | 以共享的重试策略（408、409、429、5xx，指数退避）运行一次 generateContent 请求，对应上游的
 -- retryGoogleRequest。SDK 的错误只有状态没有响应头，所以 retry-after 与 x-should-retry 不起作用；
--- 这里照样丢掉响应头。最终的 HTTP 失败以 SDK 的消息格式抛出（见『sdkErrorMessage』）。
+-- 这里照样丢掉响应头。若 429 的错误体带 Google RPC RetryInfo，则服从该延迟和请求设置的上限。
+-- 最终的 HTTP 失败以 SDK 的消息格式抛出（见『sdkErrorMessage』）。
 -- 每次尝试的状态与响应头已由传输层交给 onResponse，这里不再重复报告。
 retryGoogleRequest :: AdapterContext -> IO a -> IO a
 retryGoogleRequest adapter request =
@@ -687,8 +690,43 @@ retryGoogleRequest adapter request =
         , retryNoRetryStatuses = []
         , retryOnErrorResponse = \_ -> pure ()
         }
-    -- 响应体换成 SDK 的错误消息，响应头清空，让重试只看状态。
-    asSdkError e = e {httpErrorHeaders = [], httpErrorBody = sdkErrorMessage e}
+    -- 只把错误体中的合法延迟交给共享重试器；onResponse 看到的仍是真实响应头。
+    asSdkError e =
+      e
+        { httpErrorHeaders = [("retry-after-ms", T.pack (show delay)) | Just delay <- [quotaRetryDelayMs e]]
+        , httpErrorBody = sdkErrorMessage e
+        }
+
+quotaRetryDelayMs :: HttpStatusError -> Maybe Int
+quotaRetryDelayMs e = do
+  guard (httpErrorStatus e == 429)
+  root <- A.decodeStrict (TE.encodeUtf8 (httpErrorBody e)) >>= jsonValueObject
+  err <- jsonLookup "error" root >>= jsonValueObject
+  details <- jsonLookup "details" err >>= jsonList
+  listToMaybe
+    [ delay
+    | A.Object detail <- details
+    , jsonLookup "@type" detail == Just (A.String "type.googleapis.com/google.rpc.RetryInfo")
+    , Just duration <- [jsonLookup "retryDelay" detail >>= jsonText]
+    , Just delay <- [durationMillis duration]
+    ]
+  where
+    -- Protobuf Duration 的 JSON 形如 "120s" 或 "0.000001s"。向上取整，避免早于服务端的要求重试。
+    durationMillis duration = do
+      value <- T.stripSuffix "s" duration
+      (seconds, rest) <- either (const Nothing) Just (TR.decimal value :: Either String (Integer, Text))
+      millis <- case T.uncons rest of
+        Nothing -> Just 0
+        Just ('.', fraction) -> do
+          guard (not (T.null fraction) && T.length fraction <= 9 && T.all isDigit fraction)
+          let (first, more) = T.splitAt 3 (T.justifyLeft 3 '0' fraction)
+          (ms, _) <- either (const Nothing) Just (TR.decimal first)
+          pure (ms + if T.any (/= '0') more then 1 else 0)
+        _ -> Nothing
+      -- 共享重试器用 Double 读毫秒、Int 算等待。限制为 Protobuf Duration 的合法范围，
+      -- 再留出格式化秒数的空间，避免 32 位平台的 Int 溢出。
+      guard (seconds <= 315_576_000_000 && (seconds < 315_576_000_000 || millis == 0))
+      pure (fromInteger (min (seconds * 1000 + millis) (toInteger (maxBound :: Int) - 999)))
 
 -- | @google/genai 对非 2xx 响应抛出的 ApiError 的消息：响应是 JSON 时是重新序列化的响应体，
 -- 否则是 {"error":{"message":<响应体>,"code":<状态>,"status":<原因短语>}}。

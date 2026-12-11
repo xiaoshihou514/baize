@@ -1,6 +1,6 @@
 cabal-version: 2.4
 name: baize-core
-version: 0.2.0
+version: 0.2.1
 synopsis: 白泽（baize）的核心类型与纯逻辑：pi-ai 的 Haskell 迁移的基础层
 description: 白泽是 pi-ai 的 Haskell 迁移。baize-core 放模型、消息、事件流、取消信号、流式 JSON 解析、转录回放、重试与溢出判定等不依赖网络的类型与逻辑。
 category: Data

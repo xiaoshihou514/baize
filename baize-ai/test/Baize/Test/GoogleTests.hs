@@ -41,6 +41,7 @@ import qualified Data.Text.Encoding as TE
 import qualified Data.Text.IO as TIO
 import System.Environment (lookupEnv)
 import System.IO (hClose, openTempFile)
+import System.Timeout (timeout)
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -884,6 +885,28 @@ retryTests =
         _ <- streamGoogleGenerativeAI plainModel helloContext (withBase (\b -> b {prApiKey = Just "k", prFetch = Just fetch, prOnResponse = Just onResponse}) googleOptions) >>= streamResult
         statuses <- readIORef responses
         statuses @?= [429]
+    , testCase "429 的 RetryInfo 超过上限时不重试，保留配额错误与延迟" do
+        let body = "{\"error\":{\"code\":429,\"message\":\"daily quota exhausted\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"79200.25s\"}]}}"
+        (fetch, recorded) <- constantFetch 429 [("content-type", "application/json")] [body]
+        let options = withBase (\b -> b {prApiKey = Just "k", prFetch = Just fetch, prMaxRetries = Just 2, prMaxRetryDelayMs = Just 1000}) googleOptions
+        result <- timeout 5_000_000 (streamGoogleGenerativeAI plainModel helloContext options >>= streamResult)
+        case result of
+          Nothing -> assertFailure "请求不应等到配额重置"
+          Just message -> do
+            amStopReason message @?= StopError
+            let err = fromMaybe "" (amErrorMessage message)
+            assertBool "错误注明延迟及上限" ("79201s retry delay (max: 1s)" `T.isInfixOf` err)
+            assertBool "保留 Google 错误" ("daily quota exhausted" `T.isInfixOf` err)
+        requests <- readIORef recorded
+        length requests @?= 1
+    , testCase "429 的 RetryInfo 在上限内时仍重试" do
+        let body = "{\"error\":{\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"0.001s\"}]}}"
+        (fetch, recorded) <- scriptedFetch $ \index _ ->
+          if index == 0 then respond 429 [("content-type", "application/json")] [body] else respond 200 sseHeaders [sseBody [finishChunk "STOP" False]]
+        result <- streamGoogleGenerativeAI plainModel helloContext (withBase (\b -> b {prApiKey = Just "k", prFetch = Just fetch, prMaxRetries = Just 1, prMaxRetryDelayMs = Just 1}) googleOptions) >>= streamResult
+        amStopReason result @?= StopStop
+        requests <- readIORef recorded
+        length requests @?= 2
     , testCase "重试忽略 retry-after（SDK 的错误不带响应头）" do
         (fetch, recorded) <- scriptedFetch $ \index _ ->
           if index == 0 then respond 503 [("retry-after", "3600")] ["down"] else respond 200 sseHeaders [sseBody [finishChunk "STOP" False]]

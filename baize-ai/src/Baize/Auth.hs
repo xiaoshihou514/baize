@@ -145,7 +145,9 @@ envApiKeyAuth name envVars =
         Just key -> pure (Just (AuthResult (emptyModelAuth {authApiKey = Just key}) Nothing (Just envVar)))
         Nothing -> firstEnv input rest
 
--- | 无需密钥的本地服务：总是已配置，不带任何认证。
+-- | 无需密钥的提供商：总是已配置，不提供认证材料。
+-- 不改变各适配器的认证要求。使用无需认证的 OpenAI 兼容服务时，另选用
+-- @Baize.Api.OpenAICompletions.openAICompletionsKeylessApi@。
 keylessAuth :: Text -> ApiKeyAuth
 keylessAuth name =
   ApiKeyAuth

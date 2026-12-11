@@ -4,6 +4,7 @@
 -- 读取响应体三个阶段：信号触发时正在进行的那一步被中断，连接被释放，调用方得到信号的原因。
 module Baize.Http
   ( defaultFetch
+  , fetchWithManager
   , fetchFor
   , HttpStatusError (..)
   , readBody
@@ -53,7 +54,11 @@ globalManager =
 
 -- | 默认的传输：进程共用的连接管理器。
 defaultFetch :: Fetch
-defaultFetch = Fetch (fetchWith globalManager)
+defaultFetch = fetchWithManager globalManager
+
+-- | 用调用方的连接管理器构造传输；请求、取消和响应体仍按默认传输的方式处理。
+fetchWithManager :: H.Manager -> Fetch
+fetchWithManager manager = Fetch (fetchWith manager)
 
 -- | 选项里给了传输就用它，否则用默认传输。
 fetchFor :: ProviderRequestOptions -> Fetch

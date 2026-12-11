@@ -16,6 +16,9 @@ module Baize.Api.OpenAICompletions.Reasoning
   , parseReasoningDetail
   , appendReasoningDetail
   , decodeLegacyToolCallReasoningDetail
+    -- * Gemini 工具调用签名
+  , captureGoogleToolSignature
+  , replayGoogleToolSignature
     -- * 思考签名
   , CompletionsThinkingSignature (..)
   , decodeThinkingSignature
@@ -23,7 +26,8 @@ module Baize.Api.OpenAICompletions.Reasoning
   ) where
 
 import Baize.Api.OpenAICompletions.OrderedJson
-import Baize.Json (JsonValue)
+import Baize.Json (JsonObject, JsonValue, jsonLookup, jsonText, jsonValueObject)
+import Crypto.Hash (SHA256 (..), hashWith)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
@@ -32,6 +36,7 @@ import Data.List (find)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Baize.Validation.JsText (jsStringLiteral)
 
 -- | 承载纯推理文本的助手消息字段，按流里的优先顺序排列。
@@ -210,6 +215,32 @@ decodeLegacyToolCallReasoningDetail thoughtSignature = do
       , not (T.null payload) ->
           Just detail
     _ -> Nothing
+
+-- | 把 Google 的工具调用签名存成带协议标记和端点指纹的 JSON 文本，区别于其他接口的签名。
+captureGoogleToolSignature :: Text -> JsonObject -> Maybe Text
+captureGoogleToolSignature baseUrl call = do
+  extra <- jsonLookup "extra_content" call >>= jsonValueObject
+  google <- jsonLookup "google" extra >>= jsonValueObject
+  signature <- jsonLookup "thought_signature" google >>= jsonText
+  guard (not (T.null signature))
+  pure ("{\"google_thought_signature\":" <> jsStringLiteral signature <> ",\"endpoint\":" <> jsStringLiteral (endpointFingerprint baseUrl) <> "}")
+
+-- | 同一兼容端点才回放；其他格式（包括旧的加密推理条目）不回放为 Google 签名。
+replayGoogleToolSignature :: Text -> Text -> Maybe JsonValue
+replayGoogleToolSignature baseUrl stored = do
+  guard ("{" `T.isPrefixOf` stored)
+  value <- parseOrderedJsonText stored
+  endpoint <- orderedMember "endpoint" value >>= orderedText
+  guard (endpoint == endpointFingerprint baseUrl)
+  signature <- orderedMember "google_thought_signature" value >>= orderedText
+  guard (not (T.null signature))
+  pure (A.object [("google", A.object [("thought_signature", A.String signature)])])
+
+-- 兼容端点基础网址可有可无末尾斜杠；不在转录里存可能含认证材料的网址原文。
+endpointFingerprint :: Text -> Text
+endpointFingerprint baseUrl = T.pack (show (hashWith SHA256 (TE.encodeUtf8 withSlash)))
+  where
+    withSlash = if "/" `T.isSuffixOf` baseUrl then baseUrl else baseUrl <> "/"
 
 -- | 存进 thinkingSignature 的回放数据。会话会保存它们，所以每种写过的格式都必须一直能读：
 --
