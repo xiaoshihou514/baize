@@ -107,7 +107,7 @@ tests =
         case outcome of
           Left (e :: ModelsError) -> do
             modelsErrorCode e @?= ErrOAuth
-            modelsErrorMessage e @?= "OAuth refresh failed for p: invalid_grant"
+            modelsErrorMessage e @?= "无法刷新提供商「p」的 OAuth 凭据: invalid_grant"
           Right _ -> assertFailure "期望刷新失败"
         csRead store "p" neverAborts >>= (@?= Just credential)
     , testCase "调用方取消只取消等待，已经开始的刷新照常写回" do
@@ -141,6 +141,6 @@ tests =
         case outcome of
           Left (e :: ModelsError) -> do
             modelsErrorCode e @?= ErrAuth
-            modelsErrorMessage e @?= "Credential store read failed for p: disk on fire"
+            modelsErrorMessage e @?= "无法读取提供商「p」的已存凭据: disk on fire"
           Right _ -> assertFailure "期望存储错误"
     ]

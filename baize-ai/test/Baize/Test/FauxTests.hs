@@ -54,7 +54,7 @@ tests =
         (models, faux) <- setup defaultFauxProviderOptions
         result <- completeSimple models (fromJust (fauxGetModel faux Nothing)) (userContext "a") (plainRequest simple)
         amStopReason result @?= StopError
-        amErrorMessage result @?= Just "No more faux responses queued"
+        amErrorMessage result @?= Just "没有剩余的模拟响应"
     , testCase "思考、文字与工具调用按片段流出" do
         (models, faux) <- setup defaultFauxProviderOptions
         call <- fauxToolCall "echo" (KeyMap.fromList [("text", "package.json")]) (Just "call_1")
@@ -101,7 +101,7 @@ tests =
         abort (controllerSignal controller)
         (_, outcome) <- readAll open
         case outcome of
-          StreamError ErrorAborted message -> amErrorMessage message @?= Just "Request was aborted"
+          StreamError ErrorAborted message -> amErrorMessage message @?= Just "请求已取消"
           _ -> assertFailure "期望以 aborted 结束"
     , testCase "回复工厂看到请求的上下文与状态" do
         (models, faux) <- setup defaultFauxProviderOptions

@@ -94,7 +94,7 @@ startDeviceAuthorization :: OAuthRuntime -> Text -> AbortSignal -> IO DeviceAuth
 startDeviceAuthorization runtime host signal = do
   response <- postForm runtime signal (host <> "/api/oauth/device_authorization") [("client_id", clientId)]
   unless (responseOk response) $
-    failWith ("Kimi Code device authorization failed with status " <> T.pack (show (oauthStatus response)) <> statusSuffix (responseText response))
+    failWith ("Kimi Code 设备授权失败，HTTP 状态码 " <> T.pack (show (oauthStatus response)) <> statusSuffix (responseText response))
   let json = responseJsonObject response
       field name = json >>= stringField name
       uri name = json >>= trustedHttpUrlValue . jsonLookup name
@@ -108,7 +108,7 @@ startDeviceAuthorization runtime host signal = do
           , intervalSeconds = fromMaybe defaultPollIntervalSeconds (json >>= positiveNumberField "interval")
           , expiresInSeconds = fromMaybe deviceCodeTimeoutSeconds (json >>= positiveNumberField "expires_in")
           }
-    _ -> failWith ("Invalid Kimi Code device authorization response: " <> stringifyObject json)
+    _ -> failWith ("Kimi Code 设备授权响应无效：" <> stringifyObject json)
 
 data TokenResponse = TokenResponse Text Text Int
 
@@ -117,7 +117,7 @@ parseTokenResponse runtime json operation = do
   now <- runtimeNow runtime
   pure $ case (json >>= nonEmptyStringField "access_token", json >>= nonEmptyStringField "refresh_token", json >>= positiveNumberField "expires_in") of
     (Just access, Just refresh, Just expiresIn) -> Right (TokenResponse access refresh (now + floor (expiresIn * 1000)))
-    _ -> Left ("Kimi Code token " <> operation <> " response missing fields: " <> stringifyObject json)
+    _ -> Left ("Kimi Code 令牌" <> operation <> "响应缺少必要字段：" <> stringifyObject json)
 
 pollForToken :: OAuthRuntime -> Text -> DeviceAuthorization -> AbortSignal -> IO TokenResponse
 pollForToken runtime host device signal =
@@ -140,33 +140,34 @@ pollForToken runtime host device signal =
               ]
           let status = oauthStatus response
               json = responseJsonObject response
+              failure = "Kimi Code 设备令牌请求失败（HTTP " <> T.pack (show status) <> "）"
           if status >= 500
-            then pure (PollFailed ("Kimi Code device token request failed with status " <> T.pack (show status) <> statusSuffix (responseText response)))
+            then pure (PollFailed (failure <> statusSuffix (responseText response)))
             else
               if responseOk response && isJust (json >>= stringField "access_token")
-                then either PollFailed PollComplete <$> parseTokenResponse runtime json "poll"
+                then either PollFailed PollComplete <$> parseTokenResponse runtime json "轮询"
                 else
                   let description = maybe "" (": " <>) (json >>= stringField "error_description")
                       errorField = json >>= jsonLookup "error"
                    in pure $ case errorField of
                         Just (A.String "authorization_pending") -> PollPending
                         Just (A.String "slow_down") -> PollSlowDown (json >>= positiveNumberField "interval")
-                        Just (A.String "expired_token") -> PollFailed "Kimi Code device authorization expired. Please restart login."
-                        Just (A.String "access_denied") -> PollFailed "Kimi Code login was denied."
+                        Just (A.String "expired_token") -> PollFailed "Kimi Code 设备授权已过期。请重新登录。"
+                        Just (A.String "access_denied") -> PollFailed "Kimi Code 登录被拒绝。"
                         Just (A.String err) ->
-                          PollFailed ("Kimi Code device token request failed (status " <> T.pack (show status) <> "): " <> err <> description)
-                        _ -> PollFailed ("Kimi Code device token request failed (status " <> T.pack (show status) <> ")")
+                          PollFailed (failure <> "：" <> err <> description)
+                        _ -> PollFailed failure
       }
 
 refreshToken :: OAuthRuntime -> Text -> Text -> AbortSignal -> IO OAuthCredential
 refreshToken runtime host refresh signal = go 0 Nothing
   where
     go attempt lastError
-      | attempt > refreshMaxRetries = maybe (failWith "Kimi Code token refresh failed") throwIO lastError
+      | attempt > refreshMaxRetries = maybe (failWith "Kimi Code 令牌刷新失败") throwIO lastError
       | otherwise = do
           when (attempt > 0) (runtimeSleep runtime signal (1000 * 2 ^ (attempt - 1)))
           aborted <- isAborted signal
-          when aborted (failWith "Kimi Code token refresh aborted")
+          when aborted (failWith "Kimi Code 令牌刷新已取消")
           try @SomeException
             (postForm runtime signal (host <> "/api/oauth/token") [("client_id", clientId), ("grant_type", "refresh_token"), ("refresh_token", refresh)])
             >>= \case
@@ -175,16 +176,16 @@ refreshToken runtime host refresh signal = go 0 Nothing
     handleResponse attempt response = do
       let status = oauthStatus response
           json = responseJsonObject response
+          failure = "Kimi Code 令牌刷新失败，HTTP 状态码 " <> T.pack (show status)
       if
-        | responseOk response -> parseTokenResponse runtime json "refresh" >>= either failWith (pure . toCredential)
+        | responseOk response -> parseTokenResponse runtime json "刷新" >>= either failWith (pure . toCredential)
         -- 未授权：存储的凭据已经失效；集合会清除它并提示重新登录。
         | status == 401 || status == 403 || (json >>= stringField "error") == Just "invalid_grant" ->
-            let description = maybe "" (": " <>) (json >>= stringField "error_description")
-             in failWith ("Kimi Code token refresh unauthorized (status " <> T.pack (show status) <> ")" <> description)
+            let description = maybe "" ("：" <>) (json >>= stringField "error_description")
+             in failWith ("Kimi Code 令牌刷新未获授权（HTTP " <> T.pack (show status) <> "）" <> description)
         | (status == 429 || status >= 500) && attempt < refreshMaxRetries ->
-            go (attempt + 1) (Just (toException (ProviderFailure ("Kimi Code token refresh failed with status " <> T.pack (show status)))))
-        | otherwise ->
-            failWith ("Kimi Code token refresh failed with status " <> T.pack (show status) <> ": " <> stringifyObject json)
+            go (attempt + 1) (Just (toException (ProviderFailure failure)))
+        | otherwise -> failWith (failure <> "：" <> stringifyObject json)
 
 loginKimiCoding :: OAuthRuntime -> ProviderAuthInteraction -> IO OAuthCredential
 loginKimiCoding runtime interaction = do

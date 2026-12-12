@@ -32,7 +32,7 @@ credentialToJson = \case
 -- | 解码一条凭据。OAuth 凭据里固定字段以外的字段原样放进『oaExtra』。
 credentialFromJson :: JsonValue -> Either Text Credential
 credentialFromJson value = do
-  object <- maybe (Left "credential is not a JSON object") Right (jsonValueObject value)
+  object <- maybe (Left "凭据不是 JSON 对象") Right (jsonValueObject value)
   case jsonLookup "type" object >>= jsonText of
     Just "api_key" -> do
       key <- optionalField object "key" jsonText
@@ -51,15 +51,15 @@ credentialFromJson value = do
               , oaExtra = foldr KeyMap.delete object (["type", "refresh", "access", "expires"] :: [A.Key])
               }
         )
-    Just other -> Left ("unknown credential type: " <> other)
-    Nothing -> Left "credential has no type"
+    Just other -> Left ("未知的凭据类型：" <> other)
+    Nothing -> Left "凭据缺少 type 字段或该字段无效"
   where
     requiredField object name parse =
-      maybe (Left ("credential field " <> name <> " is missing or invalid")) Right (jsonLookup name object >>= parse)
+      maybe (Left ("凭据缺少字段「" <> name <> "」或该字段无效")) Right (jsonLookup name object >>= parse)
     optionalField object name parse = case jsonLookup name object of
       Nothing -> Right Nothing
       Just A.Null -> Right Nothing
-      Just field -> maybe (Left ("credential field " <> name <> " is invalid")) (Right . Just) (parse field)
+      Just field -> maybe (Left ("凭据字段「" <> name <> "」无效")) (Right . Just) (parse field)
     -- 上游的 number 可能带小数部分。
     expiresValue field = case jsonInt field of
       Just expires -> Just expires

@@ -186,10 +186,10 @@ loadRadiusGatewayConfig fetch gateway apiKey signal = do
   if status < 200 || status >= 300
     then
       failWith
-        ("Could not load Radius config from " <> gateway <> ": " <> T.pack (show status) <> ": " <> truncateHttpBody (TE.decodeUtf8With lenientDecode body))
+        ("无法从 " <> gateway <> " 加载 Radius 配置：" <> T.pack (show status) <> ": " <> truncateHttpBody (TE.decodeUtf8With lenientDecode body))
     else case A.decodeStrict body >>= sanitizeRadiusGatewayConfig of
       Just config -> pure config
-      Nothing -> failWith ("Invalid Radius config from " <> gateway)
+      Nothing -> failWith (gateway <> " 返回的 Radius 配置无效")
 
 -- 与 new URL("/v1/config", gateway) 一致：绝对路径换掉网关地址的路径、查询与片段。
 configUrl :: Text -> Text

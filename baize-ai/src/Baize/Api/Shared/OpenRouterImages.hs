@@ -41,7 +41,7 @@ newImagesResult model = do
 failImageResult :: AssistantImages -> Text -> AssistantImages
 failImageResult output message = output {aiStopReason = ResultError, aiErrorMessage = Just message}
 
--- | OpenRouter 的 error 对象的消息：非空的 message，否则非空的 code 写成 "Provider error (<code>)"。
+-- | OpenRouter 的 error 对象的消息：非空的 message，否则用非空的 code 组成错误消息。
 parseOpenRouterError :: Maybe JsonValue -> Maybe Text
 parseOpenRouterError raw = do
   value <- raw >>= jsonValueObject
@@ -53,7 +53,7 @@ parseOpenRouterError raw = do
   case T.strip <$> message of
     Just trimmed | not (T.null trimmed) -> Just trimmed
     _ -> case T.strip <$> code of
-      Just trimmed | not (T.null trimmed) -> Just ("Provider error (" <> trimmed <> ")")
+      Just trimmed | not (T.null trimmed) -> Just ("提供商错误 (" <> trimmed <> ")")
       _ -> Nothing
 
 -- | 解析 data:<类型>;base64,<数据> 形式的网址。

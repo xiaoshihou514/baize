@@ -62,7 +62,7 @@ vertexAuth =
             key <- prompt (PromptSecret "Enter Google Cloud API key" Nothing)
             pure ApiKeyCredential {akKey = Just key, akEnv = Nothing}
         | method /= "adc" && method /= "service-account" ->
-            failWith ("Unknown Google Vertex AI auth method: " <> method)
+            failWith ("未知的 Google Vertex AI 认证方式：" <> method)
         | otherwise -> do
             providerNotify interaction $
               AuthInfo

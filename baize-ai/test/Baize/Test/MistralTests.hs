@@ -207,13 +207,13 @@ stopReasonTests =
         (message, _) <- runOnce (mistralModel "mistral-medium-latest" True Nothing) (userContext "hello") (withFetch "test") (sseResponse [terminalEvent "error"])
         amStopReason message @?= StopError
         amRawStopReason message @?= Just "error"
-        amErrorMessage message @?= Just "Provider stopped with: error"
+        amErrorMessage message @?= Just "提供商停止，原因：error"
         isRetryableAssistantError message @?= True
     , testCase "未知的 finish_reason 算作提供商错误且不可重试" do
         (message, _) <- runOnce (mistralModel "mistral-medium-latest" True Nothing) (userContext "hello") (withFetch "test") (sseResponse [terminalEvent "unmapped_error"])
         amStopReason message @?= StopError
         amRawStopReason message @?= Just "unmapped_error"
-        amErrorMessage message @?= Just "Provider stopped with: unmapped_error"
+        amErrorMessage message @?= Just "提供商停止，原因：unmapped_error"
         isRetryableAssistantError message @?= False
     , testCase "length 与 model_length 都映射为 length" do
         forM_ ["length", "model_length"] $ \reason -> do
@@ -222,7 +222,7 @@ stopReasonTests =
     , testCase "流在 finish_reason 之前结束算出错" do
         (message, _) <- runOnce largeModel (userContext "hello") (withFetch "test") (sseResponse [deltaEvent Nothing (A.object [("content", "hi")])])
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just "Mistral stream ended without a finish reason"
+        amErrorMessage message @?= Just "Mistral 流结束时未收到停止原因"
     ]
 
 lookupTool :: Tool
@@ -460,7 +460,7 @@ transportTests =
             base = withFetch "test" fetch
         message <- streamMistral largeModel (userContext "hello") base {streamBase = (streamBase base) {prTimeoutMs = Just 5}} >>= streamResult
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just "Mistral response headers timed out after 5ms"
+        amErrorMessage message @?= Just "Mistral 响应头在等待 5 毫秒后超时"
     , testCase "持续时间超过请求超时的活跃流不会被中断（#10609）" do
         let thinkingEvent = A.object [("choices", A.toJSON [A.object [("index", A.Number 0), ("delta", A.object [("content", A.toJSON [thinkingChunk "x"])])]])]
             chunks =
@@ -488,17 +488,17 @@ transportTests =
         (fetch, _) <- fakeFetch 403 [] ["{\"message\":\"blocked by gateway\"}"]
         message <- streamMistral largeModel (userContext "hello") (withFetch "test" fetch) >>= streamResult
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just "Mistral API error (403): {\"message\":\"blocked by gateway\"}"
+        amErrorMessage message @?= Just "Mistral API 错误 (403): {\"message\":\"blocked by gateway\"}"
     , testCase "响应体为空时用状态短语" do
         (fetch, _) <- fakeFetch 503 [] []
         message <- streamMistral largeModel (userContext "hello") (withFetch "test" fetch) >>= streamResult
-        amErrorMessage message @?= Just "Mistral API error (503): Bad Request"
+        amErrorMessage message @?= Just "Mistral API 错误 (503): Bad Request"
         isRetryableAssistantError message @?= True
-    , testCase "没有密钥时以上游的消息失败，不发请求" do
+    , testCase "没有密钥时给出错误，不发请求" do
         (fetch, recorded) <- fakeFetch 200 [] []
         let base = withFetch "" fetch
         message <- streamMistral largeModel (userContext "hello") base >>= streamResult
-        amErrorMessage message @?= Just "No API key for provider: mistral"
+        amErrorMessage message @?= Just "未设置 API 密钥，提供商：mistral"
         readIORef recorded >>= (@?= 0) . length
     , testCase "基础网址的末尾斜杠与查询串不影响端点" do
         mistralChatUrl "https://api.mistral.ai" @?= "https://api.mistral.ai/v1/chat/completions"
@@ -526,12 +526,12 @@ toolSchemaTests =
             field "strict" function @?= Just (A.Bool False)
             (field "parameters" function >>= field "required") @?= Just (A.toJSON ["path" :: Text])
           other -> assertFailure ("意外的工具：" <> show other)
-    , testCase "要求严格采样而模型不支持时以上游的消息失败" do
+    , testCase "要求严格采样而模型不支持时给出错误" do
         let tool = Tool "read" "Read a file" readParameters (Just (JsonSchemaStrict StrictRequire))
             context = normalizeContext Context {contextSystemPrompt = Nothing, contextMessages = [MUser (UserMessage (UserText "Hi") 1)], contextTools = [tool]}
         (fetch, recorded) <- fakeFetch 200 [] []
         message <- streamMistral (mistralModel "mistral-large-4" True Nothing) context (withFetch "test" fetch) >>= streamResult
-        amErrorMessage message @?= Just "Tool \"read\" requires JSON-schema constrained sampling, but strict tools are unsupported."
+        amErrorMessage message @?= Just "工具「read」要求按 JSON Schema 约束采样，但提供商不支持严格工具模式"
         readIORef recorded >>= (@?= 0) . length
     ]
   where

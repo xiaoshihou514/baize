@@ -87,11 +87,11 @@ data ClientAuth
 isOAuthToken :: Text -> Bool
 isOAuthToken = T.isInfixOf "sk-ant-oat"
 
--- 没有任何认证时抛出与上游相同的错误。
+-- 没有任何认证时抛出错误。
 requireAuth :: Text -> Maybe Text -> Maybe ProviderHeaders -> Maybe FederationConfig -> IO ()
 requireAuth provider apiKey headers federation =
   unless (isJust federation || hasRequestAuth apiKey headers) $
-    failWith ("No API key for provider: " <> provider)
+    failWith ("未设置 API 密钥，提供商：" <> provider)
 
 resolveAuth :: Text -> Maybe Text -> Maybe FederationConfig -> ClientAuth
 resolveAuth provider apiKey federation
@@ -167,7 +167,7 @@ wireBody = KeyMap.delete "betas" . KeyMap.delete "user_profile_id" . KeyMap.dele
 -- 一次被拒绝的请求的消息，与 Anthropic SDK 的 APIError.message 同形："<状态> <响应体>"。
 apiErrorMessage :: HttpStatusError -> Text
 apiErrorMessage statusError
-  | T.null body = status <> " status code (no body)"
+  | T.null body = status <> " 状态码（无响应体）"
   | otherwise = status <> " " <> body
   where
     status = T.pack (show (httpErrorStatus statusError))
@@ -302,7 +302,7 @@ streamAnthropicMessages model context options =
           payload <- applyPayloadHook adapter (A.Object (bpParams built))
           params <- case payload of
             A.Object object -> pure (KeyMap.insert "stream" (A.Bool True) object)
-            _ -> failWith "Anthropic request payload must be a JSON object"
+            _ -> failWith "Anthropic 请求体必须是 JSON 对象"
           prepared <- case threadSessionId of
             Just sessionId | streamDisableContinuation options /= Just True -> prepareThreadRequest threadKey sessionId params
             _ -> pure Nothing
@@ -336,8 +336,8 @@ streamAnthropicMessages model context options =
     when aborted (throwIO (Aborted Nothing))
     stopOutcome <- readIORef (ssStop state)
     doneReason <- case stopOutcome of
-      Nothing -> failWith "Anthropic stream ended without a stop reason"
-      Just (StopFailed message) -> failWith (if T.null message then "An unknown error occurred" else message)
+      Nothing -> failWith "Anthropic 流结束时未收到停止原因"
+      Just (StopFailed message) -> failWith (if T.null message then "发生未知错误" else message)
       Just (StopDone reason) -> pure reason
     forM_ thread $ \prepared -> recordThreadReply model compat oauth threadKey prepared params response
     transformations <- readIORef (ssTransformations state)
@@ -441,7 +441,7 @@ readEvents options model oauth currentTools signal state response httpResponse =
       _ -> pure True
   sawStart <- readIORef (ssSawStart state)
   sawStop <- readIORef (ssSawStop state)
-  when (sawStart && not sawStop) $ failWith "Anthropic stream ended before message_stop"
+  when (sawStart && not sawStop) $ failWith "Anthropic 流结束时未收到 message_stop"
   where
     parseFailure sse name message =
       failWith
@@ -495,7 +495,7 @@ handleEvent model oauth currentTools state response event = case jsonLookup "typ
     message <- currentMessage response
     case text "type" of
       Just "fallback"
-        | not (null (amContent message)) -> failWith "Anthropic performed an unsupported mid-output model fallback"
+        | not (null (amContent message)) -> failWith "Anthropic 在输出过程中切换了模型；此情形暂不受支持"
         | otherwise -> pure ()
       Just "text" -> do
         contentIndex <- openText response (fromMaybe "" (text "text"))
@@ -586,7 +586,7 @@ handleEvent model oauth currentTools state response event = case jsonLookup "typ
     object name source = jsonLookup name source >>= jsonValueObject
     blockIndex = case jsonLookup "index" event >>= jsonInt of
       Just index -> pure index
-      Nothing -> failWith "Anthropic stream event is missing the block index"
+      Nothing -> failWith "Anthropic 流事件缺少内容块下标"
     remember index block = modifyIORef' (ssOpenBlocks state) (IntMap.insert index block)
     recordTransformations source = case jsonLookup "input_transformations" source >>= jsonList of
       Just transformations -> writeIORef (ssTransformations state) transformations
@@ -630,8 +630,8 @@ mapStopReason reason stopDetails = case reason of
   -- 白泽不设置停止序列，这不应该发生。
   "stop_sequence" -> pure (StopDone DoneStop)
   -- 内容被安全过滤标记（SDK 的类型里还没有）。
-  "sensitive" -> pure (StopFailed "Provider stopped with: sensitive")
-  other -> failWith ("Unhandled stop reason: " <> other)
+  "sensitive" -> pure (StopFailed "提供商停止，原因：sensitive")
+  other -> failWith ("无法处理的停止原因：" <> other)
 
 -- 统一接口
 

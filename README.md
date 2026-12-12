@@ -152,11 +152,25 @@ main = do
 
 示例关闭了服务可能不支持的 `store` 与流式用量字段，并使用 `max_tokens`；请按服务支持情况和模型的实际限制调整。需要认证的服务应选择 `openAICompletionsApi` 和 `ApiKeyOnly (envApiKeyAuth "服务密钥" ["MY_COMPAT_API_KEY"])`，不要填占位密钥。`keylessAuth` 只声明提供商已配置，不会让默认适配器跳过认证检查；必须同时显式选择 `openAICompletionsKeylessApi`。两种补全实现都保留请求选项中显式提供的 `Authorization`，不区分头名的大小写。
 
+开发版可把上例里构造 `auth`、`chat` 和 `provider` 的部分缩成：
+
+```haskell
+provider <- createProvider
+  (openAICompatibleProviderOptions providerId' "http://127.0.0.1:8000/v1" CompatibleKeyless [model])
+```
+
+有密钥时改用 `CompatibleApiKey (envApiKeyAuth "服务密钥" ["MY_COMPAT_API_KEY"])`。构造器会统一写入提供方编号和地址，保留每个模型的兼容设置、上下文和思考映射，不会联网猜测模型的能力。
+需要动态目录时，可以在返回的配置上设置 `cpFetchModels`，再通过 `refresh` 刷新。不要把 `/v1/models` 里某个服务独有的字段当成通用约定；例如上下文长度和思考等级映射仍应按具体服务填写。
+
 ### 思考等级、Gemini 和传输
 
 - **设定思考等级。** `mfReasoning = False` 时，简化接口不启用思考；设为 `True` 后，`xhigh` 和 `max` 仍需在 `mfThinkingLevelMap` 中显式映射为服务接受的字符串。例如提供商确实接受这两个原值时，可设 `mfThinkingLevelMap = Just (Map.fromList [(MTLLevel TLXhigh, Just "xhigh"), (MTLLevel TLMax, Just "max")])`（`import qualified Data.Map.Strict as Map`）。用 `seReasoning = Just TLXhigh` 请求该等级；未支持的等级会换成可用等级，通常是 `high`，而不是原样发出。
 - **选择 Gemini 接口。** 直连 Google 时优先用内置 `google` 提供商和 `GEMINI_API_KEY`，原生接口负责思考签名。经兼容接口调用时，白泽可回传服务在 `tool_calls[].extra_content.google.thought_signature` 中原样提供的签名，仅限同一模型和兼容端点；网关如果不传这个字段，白泽不能补造。原生 `generateContent` 的 429 若带 `RetryInfo`，会在重试等待时间超过 `prMaxRetryDelayMs`（默认 60000 毫秒）时立即报错。应用可通过 `prOnResponse` 观察每次 HTTP 响应及状态；若不希望客户端重试，可设 `prMaxRetries = Just 0`。
 - **排查 TLS 握手。** `peer does not support Extended Main Secret` 表示服务端不支持 TLS 扩展主密钥（EMS）。这来自默认 HTTP 管理器依赖的 TLS 库；优先更新服务端的 TLS 配置或反向代理，不要降低默认 TLS 的安全性。如果应用已有正确配置的连接管理器（例如使用组织的可信证书和代理），可以 `import Baize.Http (fetchWithManager)`，把 `prFetch` 设为 `Just (fetchWithManager manager)`，其余请求与取消流程不变。直接构造自定义 `Fetch` 也可经同一入口传入。
+
+开发版的 Chat Completions 简化接口如果改变了请求的思考等级，会在 `amDiagnostics` 中给出 `thinking_level_adjusted`，详情包含 `requested` 和 `effective`。它报告白泽的调整，不表示服务器最后采用了何种思考强度。
+
+白泽自己生成的错误说明使用中文，服务端响应、系统与依赖库给出的细节保留原文。应用如需区分错误，应使用类型、状态、协议错误码等结构化数据，不应依赖错误正文。
 
 ## 测试
 

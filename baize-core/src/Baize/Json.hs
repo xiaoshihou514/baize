@@ -142,14 +142,14 @@ parseJsonWithRepair = parseJsonWithRepairBytes . TE.encodeUtf8
 parseJsonObjectWithRepair :: Text -> Either String JsonObject
 parseJsonObjectWithRepair text = parseJsonWithRepair text >>= \case
   A.Object o -> Right o
-  _ -> Left "JSON value is not an object"
+  _ -> Left "JSON 值不是对象"
 
 -- | 一次工具调用参数解析的结果。
 data ToolArguments = ToolArguments
   { toolArguments :: !JsonObject
   -- ^ 解析出的参数；失败时是空对象。
   , toolArgumentsError :: Maybe Text
-  -- ^ 失败原因，附带模型发来的原文。
+  -- ^ 失败原因；只有语法错误才附带不超过 256 个字符的原文预览。
   }
 
 -- | 解析已结束的工具调用参数原文。
@@ -160,13 +160,15 @@ parseToolCallArguments :: Maybe Text -> ToolArguments
 parseToolCallArguments Nothing = ToolArguments mempty Nothing
 parseToolCallArguments (Just text)
   | T.null (T.strip text) = ToolArguments mempty Nothing
-  | otherwise = case parseJsonWithRepair text >>= requireObject of
-      Right object -> ToolArguments object Nothing
-      Left message ->
-        ToolArguments mempty (Just (T.pack message <> "\n\nReceived arguments:\n" <> text))
+  | otherwise = case parseJsonWithRepair text of
+      Right (A.Object object) -> ToolArguments object Nothing
+      Right _ -> failure "工具参数必须是 JSON 对象"
+      Left message -> failure ("无法解析工具参数：" <> T.pack message <> "\n\n参数原文预览：\n" <> preview)
   where
-    requireObject (A.Object o) = Right o
-    requireObject _ = Left "Tool arguments must be a JSON object"
+    failure message = ToolArguments mempty (Just message)
+    preview =
+      let (prefix, rest) = T.splitAt 256 text
+       in if T.null rest then prefix else prefix <> "…"
 
 -- | 键按字典序排列的确定性编码。用于需要跨进程保持一致的哈希。
 canonicalEncode :: JsonValue -> BL.ByteString

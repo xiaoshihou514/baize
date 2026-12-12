@@ -63,9 +63,9 @@ runClassifier model options formatError action = do
         pure result {crAnswers = [], crStopReason = reason, crErrorMessage = Just (formatError e)}
     )
 
--- | 必须是有限数字的字段；否则以 "<名称> returned an invalid <字段>" 失败。
+-- | 要求字段为有限数字；否则报告哪个服务返回了无效值。
 requiredNumber :: Text -> Maybe JsonValue -> Text -> IO Double
-requiredNumber label value field = maybe (failWith (label <> " returned an invalid " <> field)) pure (finiteNumber value)
+requiredNumber label value field = maybe (failWith (label <> " 返回的" <> field <> "无效")) pure (finiteNumber value)
 
 -- | 以 Bearer 认证发出一个分类请求，经过 onPayload/onResponse 钩子与提供商重试；返回解析后的响应体。
 -- 『noRetryStatuses』列出通常会重试、这里要立即失败的状态码。

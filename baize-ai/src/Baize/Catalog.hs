@@ -64,7 +64,7 @@ decodeBuiltinCatalog = decodeModelCatalog catalogBytes
 builtinCatalog :: [(Text, [AnyModel])]
 builtinCatalog = case decodeBuiltinCatalog of
   Right catalog -> catalog
-  Left err -> throw (modelsError ErrModelSource ("Built-in model catalog is invalid: " <> T.pack err))
+  Left err -> throw (modelsError ErrModelSource ("内置模型目录无效：" <> T.pack err))
 {-# NOINLINE builtinCatalog #-}
 
 -- | 目录里的提供商 id，按文件顺序。

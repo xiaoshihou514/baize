@@ -7,7 +7,7 @@
 --
 --   * 请求头：SDK 的默认头（Authorization、Content-Type、Accept）< 身份头 < 模型头 < Copilot 动态头
 --     < 会话亲和头 < 请求选项的头；
---   * 非 2xx：消息与 SDK 的 APIError 经上游 formatProviderError 之后一致；
+--   * 非 2xx：保留服务端错误及其细节；白泽产生的说明使用中文；
 --   * 流里带 error 字段的事件按 SDK 的做法变成错误。
 --
 -- 兼容性推断见 "Baize.Api.OpenAICompletions.Compat"，消息转换见 "Baize.Api.OpenAICompletions.Messages"，
@@ -31,6 +31,7 @@ import Baize.Api.Shared.CopilotHeaders (buildCopilotDynamicHeaders, hasCopilotVi
 import Baize.Compat (SessionAffinityFormat (..))
 import Baize.ConstrainedSampling
 import Baize.Cost (OpenRouterCostDetails (..), OpenRouterUsageAccounting (..), applyOpenRouterReportedCost, calculateCost, isOpenRouterTarget)
+import Baize.Diagnostic (appendDiagnostic, mkDiagnostic)
 import Baize.ErrorBody (maxProviderErrorBodyChars, truncateErrorText)
 import Baize.Errors (failWith)
 import Baize.EventStream
@@ -79,7 +80,7 @@ data CompletionsAuth = RequireAuth | AllowKeyless
 openAICompletionsApiWith :: CompletionsAuth -> ChatApi 'OpenAICompletions
 openAICompletionsApiWith auth =
   ChatApi
-    { chatStream = streamOpenAICompletionsWith auth
+    { chatStream = streamOpenAICompletionsWith auth Nothing
     , chatStreamSimple = streamOpenAICompletionsSimpleWith auth
     , chatFetchDeferred = Nothing
     , chatCancelDeferred = Nothing
@@ -140,11 +141,16 @@ replaySignature replay = case (rpDetails replay, rpOpaque replay) of
 
 -- | 以 Chat Completions 的完整选项流式请求。
 streamOpenAICompletions :: Model 'OpenAICompletions -> TranscriptContext -> ApiStreamOptions 'OpenAICompletions -> IO (EventStream 'Pending)
-streamOpenAICompletions = streamOpenAICompletionsWith RequireAuth
+streamOpenAICompletions = streamOpenAICompletionsWith RequireAuth Nothing
 
-streamOpenAICompletionsWith :: CompletionsAuth -> Model 'OpenAICompletions -> TranscriptContext -> ApiStreamOptions 'OpenAICompletions -> IO (EventStream 'Pending)
-streamOpenAICompletionsWith auth model context options =
+streamOpenAICompletionsWith :: CompletionsAuth -> Maybe (ModelThinkingLevel, ModelThinkingLevel) -> Model 'OpenAICompletions -> TranscriptContext -> ApiStreamOptions 'OpenAICompletions -> IO (EventStream 'Pending)
+streamOpenAICompletionsWith auth adjustment model context options =
   runAdapter model base Nothing $ \adapter sink -> do
+    forM_ adjustment $ \(requested, effective) ->
+      adjustSinkMessage sink $ \message ->
+        let details = KeyMap.fromList [("requested", String (modelThinkingLevelText requested)), ("effective", String (modelThinkingLevelText effective))]
+            diagnostic = mkDiagnostic (amTimestamp message) "thinking_level_adjusted" Nothing (Just details)
+         in message {amDiagnostics = Just (appendDiagnostic diagnostic (fromMaybe [] (amDiagnostics message)))}
     replay <- newIORef (Replay Nothing Nothing Nothing)
     run adapter sink replay `catch` \(e :: SomeException) -> do
       -- 出错时也把已收到的回放数据写进思考块。
@@ -176,7 +182,7 @@ streamOpenAICompletionsWith auth model context options =
         if T.null (T.strip payloadText) || "[DONE]" `T.isPrefixOf` payloadText
           then pure True
           else case parseOrderedJsonText payloadText of
-            Nothing -> failWith ("Could not parse SSE event " <> fromMaybe "message" (sseEvent event) <> ": data=" <> payloadText)
+            Nothing -> failWith ("无法解析 SSE 事件 " <> fromMaybe "message" (sseEvent event) <> "：data=" <> payloadText)
             Just chunk -> handleChunk output state replay grammarToolInputProperties chunk >> pure True
       finishStream adapter output state replay
 
@@ -188,9 +194,9 @@ streamOpenAICompletionsWith auth model context options =
     ensureAuth headers
       | isJust apiKey || any isAuthHeader headers = pure ()
       | otherwise = case auth of
-          RequireAuth -> failWith ("No API key for provider: " <> modelProviderOf model)
+          RequireAuth -> failWith ("未设置 API 密钥，提供商：" <> modelProviderOf model)
           AllowKeyless -> when (T.null (T.strip (modelBaseUrlOf model))) $
-            failWith "An explicit base URL is required for unauthenticated Chat Completions"
+            failWith "不使用身份认证的聊天补全请求必须显式指定服务地址"
     isAuthHeader (name, value) =
       T.toLower name `elem` ["authorization", "cf-aig-authorization"] && not (T.null (T.strip value))
 
@@ -238,7 +244,7 @@ streamOpenAICompletionsWith auth model context options =
                   , Handler \(e :: RetryDelayTooLong) -> do
                       previous <- readIORef lastError
                       throwIO e {providerMessage = maybe (providerMessage e) (fst . apiErrorOf) previous}
-                  , Handler \(_ :: TimedOut) -> failWith "Request timed out."
+                  , Handler \(_ :: TimedOut) -> failWith "请求超时"
                   ]
 
     handleChunk :: Response -> IORef StreamState -> IORef Replay -> Map Text Text -> OrderedJson -> IO ()
@@ -472,13 +478,13 @@ streamOpenAICompletionsWith auth model context options =
       forM_ (ssNativeFinishReason final) $ \native -> adjustResponse output (flagOpenRouterEmptyStop native)
       result <- currentMessage output
       when (amStopReason result == StopError) $
-        failWith (maybe "Provider returned an error stop reason" (\m -> if T.null m then "Provider returned an error stop reason" else m) (amErrorMessage result))
-      when (rcSupportsFinishReason compat && not (ssHasFinishReason final)) $ failWith "Stream ended without finish_reason"
+        failWith (maybe "提供商返回了表示错误的停止原因" (\m -> if T.null m then "提供商返回了表示错误的停止原因" else m) (amErrorMessage result))
+      when (rcSupportsFinishReason compat && not (ssHasFinishReason final)) $ failWith "流结束时未收到 finish_reason"
       case amStopReason result of
         StopStop -> succeed output DoneStop
         StopLength -> succeed output DoneLength
         StopToolUse -> succeed output DoneToolUse
-        _ -> failWith "Stream ended without finish_reason"
+        _ -> failWith "流结束时未收到 finish_reason"
 
     setSignature value = \case
       AThinking thinking -> AThinking thinking {thSignature = Just value}
@@ -566,11 +572,11 @@ mapStopReason = \case
   "length" -> (StopLength, Nothing)
   "function_call" -> (StopToolUse, Nothing)
   "tool_calls" -> (StopToolUse, Nothing)
-  other -> (StopError, Just ("Provider finish_reason: " <> other))
+  other -> (StopError, Just ("提供商的 finish_reason：" <> other))
 
 -- OpenRouter 把 Gemini 短暂的 MALFORMED_RESPONSE 报成 finish_reason: "stop"（推理已经流出时），
 -- 这一轮会只剩一个思考块悄悄结束。没有可见输出时把它变成可重试的错误，消息与 OpenRouter 自己的
--- "Provider returned an empty response" 匹配同一个重试模式；其他空的 stop 保持不变。
+-- 空响应一样被外层重试策略识别；其他空的 stop 保持不变。
 flagOpenRouterEmptyStop :: Text -> AssistantMessage -> AssistantMessage
 flagOpenRouterEmptyStop native message
   | amStopReason message /= StopStop || T.toLower native /= "malformed_response" = message
@@ -578,7 +584,7 @@ flagOpenRouterEmptyStop native message
   | otherwise =
       message
         { amStopReason = StopError
-        , amErrorMessage = Just ("OpenRouter returned an empty response (native_finish_reason: " <> native <> ")")
+        , amErrorMessage = Just ("OpenRouter 返回了空响应（native_finish_reason：" <> native <> "）")
         }
   where
     visible = \case
@@ -588,7 +594,7 @@ flagOpenRouterEmptyStop native message
 
 -- SDK 的 APIError：body.error 字段（JSON 时）与它的消息。返回消息与 error 字段。
 apiErrorOf :: HttpStatusError -> (Text, Maybe OrderedJson)
-apiErrorOf statusError = (statusText <> " " <> fromMaybe "status code (no body)" detail, errorField)
+apiErrorOf statusError = (statusText <> " " <> fromMaybe "状态码（无响应体）" detail, errorField)
   where
     statusText = T.pack (show (httpErrorStatus statusError))
     parsed = parseOrderedJsonText (httpErrorBody statusError)
@@ -623,7 +629,7 @@ formatHttpError statusError = withRawMetadata errorField formatted
 
 -- 流里带 error 的事件：SDK 以没有状态码的 APIError 抛出，消息就是 error 的消息。
 streamErrorMessage :: OrderedJson -> Text
-streamErrorMessage errorValue = withRawMetadata (Just errorValue) (fromMaybe "(no status code or body)" (errorFieldMessage errorValue))
+streamErrorMessage errorValue = withRawMetadata (Just errorValue) (fromMaybe "没有状态码或响应体" (errorFieldMessage errorValue))
 
 -- 经 OpenRouter 的提供商在 error.metadata.raw 里给出更多信息；消息里还没有它时附上。
 withRawMetadata :: Maybe OrderedJson -> Text -> Text
@@ -638,14 +644,19 @@ streamOpenAICompletionsSimple = streamOpenAICompletionsSimpleWith RequireAuth
 
 streamOpenAICompletionsSimpleWith :: CompletionsAuth -> Model 'OpenAICompletions -> TranscriptContext -> SimpleStreamOptions -> IO (EventStream 'Pending)
 streamOpenAICompletionsSimpleWith auth model context options =
-  streamOpenAICompletionsWith auth model context (mapStreamOptions (const extra) base)
+  streamOpenAICompletionsWith auth adjustment model context (mapStreamOptions (const extra) base)
   where
     base = buildBaseOptions model (transcriptMessages context) (prApiKey (streamBase options)) options
     simple = streamExtra options
     fields = modelFields model
+    requested = MTLLevel <$> seReasoning simple
+    effective = clampThinkingLevel (mfReasoning fields) (mfThinkingLevelMap fields) <$> requested
+    adjustment = case (requested, effective) of
+      (Just from, Just to) | from /= to -> Just (from, to)
+      _ -> Nothing
     reasoningEffort = do
-      level <- seReasoning simple
-      case clampThinkingLevel (mfReasoning fields) (mfThinkingLevelMap fields) (MTLLevel level) of
+      level <- effective
+      case level of
         MTLOff -> Nothing
         MTLLevel clamped -> Just (levelEffort clamped)
     extra =

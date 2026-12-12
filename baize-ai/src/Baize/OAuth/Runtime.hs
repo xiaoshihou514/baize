@@ -23,6 +23,7 @@ module Baize.OAuth.Runtime
   , oauthPostJson
   , withRequestTimeout
   , orderedJson
+  , loginCancelledMessage
   , loginCancelled
   , cancelledOnAbort
   ) where
@@ -164,11 +165,15 @@ withRequestTimeout :: Int -> AbortSignal -> (AbortSignal -> IO a) -> IO a
 withRequestTimeout milliseconds signal action =
   withTimeoutSignal milliseconds $ \timeout -> withAnyOfSignals [signal, timeout] action
 
--- | 登录被取消时抛出的失败，消息与上游一致，界面按它识别取消。
-loginCancelled :: IO a
-loginCancelled = failWith "Login cancelled"
+-- | 各登录流程共用的取消消息。
+loginCancelledMessage :: Text
+loginCancelledMessage = "登录已取消"
 
--- | 运行一个操作；它失败时信号已经触发，则改报 "Login cancelled"。
+-- | 登录被取消时抛出的失败。
+loginCancelled :: IO a
+loginCancelled = failWith loginCancelledMessage
+
+-- | 运行一个操作；它失败时信号已经触发，则改报登录已取消。
 cancelledOnAbort :: AbortSignal -> IO a -> IO a
 cancelledOnAbort signal action =
   action `catch` \(e :: SomeException) -> case fromException e of

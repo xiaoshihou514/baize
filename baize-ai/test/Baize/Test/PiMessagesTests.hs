@@ -140,19 +140,19 @@ tests =
         (models, model) <- setup ()
         result <- complete models model (userContext "x") (plainRequest (withFetch fetch))
         amStopReason result @?= StopError
-        amErrorMessage result @?= Just "gateway stream ended without a terminal event"
+        amErrorMessage result @?= Just "gateway 流结束时未收到终止事件"
     , testCase "越界的 contentIndex 被拒绝" do
         (fetch, _) <- fakeFetch 200 [] [sseBody [A.object [("type", "start")], A.object [("type", "text_delta"), ("contentIndex", A.Number 3), ("delta", "x")]]]
         (models, model) <- setup ()
         result <- complete models model (userContext "x") (plainRequest (withFetch fetch))
-        amErrorMessage result @?= Just "Invalid contentIndex 3 in pi-messages text_delta event"
+        amErrorMessage result @?= Just "pi-messages 的 text_delta 事件含有无效的 contentIndex：3"
     , testCase "没有密钥时在准备阶段失败，提供商未配置" do
         (fetch, recorded) <- fakeFetch 200 [] []
         (models, model) <- setup ()
         let options = (withFetch fetch) {streamBase = defaultRequestOptions {prFetch = Just fetch}}
         result <- complete models model (userContext "x") (plainRequest options)
         amStopReason result @?= StopError
-        amErrorMessage result @?= Just "Provider is not configured: gateway"
+        amErrorMessage result @?= Just "提供商尚未配置：gateway"
         readIORef recorded >>= (@?= 0) . length
     , testCase "transformHeaders 在最后运行，且请求头名字不区分大小写" do
         (fetch, recorded) <- fakeFetch 200 [] [sseBody [A.object [("type", "start")], A.object [("type", "done"), ("reason", "stop"), ("usage", A.object [("input", A.Number 0), ("output", A.Number 0), ("cacheRead", A.Number 0), ("cacheWrite", A.Number 0), ("totalTokens", A.Number 0), ("cost", A.object [("input", A.Number 0), ("output", A.Number 0), ("cacheRead", A.Number 0), ("cacheWrite", A.Number 0), ("total", A.Number 0)])])]]]

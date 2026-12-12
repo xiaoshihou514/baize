@@ -34,8 +34,8 @@ cloudflareWorkersAISystemOneApi = ClassifierApi' (classifySystemOne transport)
 cloudflareErrorMessage :: Maybe JsonValue -> Text
 cloudflareErrorMessage errors =
   case mapMaybe (\value -> jsonValueObject value >>= jsonLookup "message" >>= jsonText) (maybe [] id (errors >>= jsonList)) of
-    [] -> label <> " request failed"
-    messages -> label <> " error: " <> T.intercalate "; " messages
+    [] -> label <> " 请求失败"
+    messages -> label <> " 错误：" <> T.intercalate "; " messages
 
 -- Workers AI 的 /ai/run 端点。
 transport :: SystemOneTransport
@@ -53,7 +53,7 @@ transport =
     , transportOutput = output
     }
   where
-    unexpected = failWith (label <> " returned an unexpected response")
+    unexpected = failWith (label <> " 返回了意外的响应")
     output body = do
       envelope <- maybe unexpected pure (jsonValueObject body)
       case jsonLookup "success" envelope of
@@ -65,7 +65,7 @@ transport =
         else do
           case jsonLookup "state" result of
             Just (A.String "Completed") -> pure ()
-            other -> failWith (label <> " run did not complete (state: " <> stateText other <> ")")
+            other -> failWith (label <> " 的运行未完成（状态：" <> stateText other <> "）")
           maybe unexpected pure (jsonLookup "result" result >>= jsonValueObject)
     -- JavaScript 的 String(value)：运行状态通常是字符串。
     stateText = \case

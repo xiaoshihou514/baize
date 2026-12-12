@@ -302,7 +302,7 @@ convertToolsTests =
         supportsGoogleStrictToolSampling (googleModel "gemini-2.5-pro") @?= False
         resolveGoogleFunctionCallingMode [strictTool] Nothing True @?= Right (Just ModeValidated)
         case resolveGoogleFunctionCallingMode [strictTool] Nothing False of
-          Left message -> assertBool (T.unpack message) ("Tool \"test_tool\" requires JSON-schema constrained sampling" `T.isPrefixOf` message)
+          Left message -> assertBool (T.unpack message) ("工具「test_tool」要求按 JSON Schema 约束采样" `T.isPrefixOf` message)
           Right mode -> assertFailure ("应当失败，得到 " <> show mode)
     , testCase "识别带前缀的 Gemini 3+ id，compat.supportsStrictMode 覆盖检测（#12321）" do
         supportsGoogleStrictToolSampling (googleModel "randomprefix-gemini-4-argon") @?= True
@@ -600,9 +600,9 @@ thinkingLevelMapTests =
                 ++ zip ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"] [ResolvedMinimal ..]
             )
           resolveGoogleThinkingLevel (googleModelWith "gemini-3.7-flash" Nothing (Just (levelMap [("xhigh", Just "extreme")]))) TLXhigh
-            @?= Left "Unsupported Google thinking level mapping for test-google/gemini-3.7-flash: xhigh -> extreme"
+            @?= Left "不支持此 Google 思考强度映射：test-google/gemini-3.7-flash: xhigh -> extreme"
           resolveGoogleThinkingLevel plain TLMax
-            @?= Left "Unsupported Google thinking level mapping for test-google/gemini-3.7-flash: max -> undefined"
+            @?= Left "不支持此 Google 思考强度映射：test-google/gemini-3.7-flash: max -> undefined"
       ]
         ++ concat
           [ [ testCase (T.unpack (adapterName adapter) <> "：没有请求推理时用最低的支持等级（#9455）") do
@@ -652,7 +652,7 @@ thinkingLevelMapTests =
                (thinkingConfigOf payload >>= at ["thinkingBudget"]) @?= Just (A.Number 4321)
            , testCase "映射不合法时请求失败并说明原因" do
                result <- streamGoogleGenerativeAISimple (googleModelWith "gemini-3.7-flash" Nothing (Just (levelMap [("high", Just "extreme")]))) helloContext (withBase (\b -> b {prApiKey = Just "k"}) (simpleWith (Just TLHigh) Nothing)) >>= streamResult
-               amErrorMessage result @?= Just "Unsupported Google thinking level mapping for test-google/gemini-3.7-flash: high -> extreme"
+               amErrorMessage result @?= Just "不支持此 Google 思考强度映射：test-google/gemini-3.7-flash: high -> extreme"
            ]
     )
   where
@@ -696,7 +696,7 @@ stopReasonTests =
         mapStopReason "MAX_TOKENS" @?= Right StopLength
         mapStopReason "STOP" @?= Right StopStop
         mapStopReason "SAFETY" @?= Right StopError
-        mapStopReason "SOMETHING_NEW" @?= Left "Unhandled stop reason: SOMETHING_NEW"
+        mapStopReason "SOMETHING_NEW" @?= Left "无法处理的停止原因：SOMETHING_NEW"
     , testCase "CONTINUATION 以 length 结束本轮，不发续接请求（#12097）" do
         let chunk = [aesonQQ|{"candidates": [{"content": {"role": "model", "parts": [{"text": "partial"}]}, "finishReason": "CONTINUATION", "continuationToken": "token-1"}]}|]
         (fetch, recorded) <- constantFetch 200 sseHeaders [sseBody [chunk]]
@@ -711,19 +711,19 @@ stopReasonTests =
           ( \(_, message) -> do
               amStopReason message @?= StopError
               amRawStopReason message @?= Just "MALFORMED_FUNCTION_CALL"
-              amErrorMessage message @?= Just "Provider stopped with: MALFORMED_FUNCTION_CALL"
+              amErrorMessage message @?= Just "提供商停止，原因：MALFORMED_FUNCTION_CALL"
               isRetryableAssistantError message @?= False
           )
           results
         safety <- runBoth [finishChunk "SAFETY" False]
-        map (amErrorMessage . snd) safety @?= [Just "Provider stopped with: SAFETY", Just "Provider stopped with: SAFETY"]
+        map (amErrorMessage . snd) safety @?= [Just "提供商停止，原因：SAFETY", Just "提供商停止，原因：SAFETY"]
     , testCase "MALFORMED_RESPONSE 是可重试的错误（#12622）" do
         results <- runBoth [finishChunk "MALFORMED_RESPONSE" False]
         mapM_
           ( \(name, message) -> do
               amStopReason message @?= StopError
               amRawStopReason message @?= Just "MALFORMED_RESPONSE"
-              amErrorMessage message @?= Just "Provider stopped with: MALFORMED_RESPONSE"
+              amErrorMessage message @?= Just "提供商停止，原因：MALFORMED_RESPONSE"
               assertBool (T.unpack name) (isRetryableAssistantError message)
           )
           results
@@ -812,21 +812,21 @@ streamErrorTests =
             vertexRun fetch = streamGoogleVertex plainVertexModel helloContext (withBase (\b -> b {prApiKey = Just "test-key", prFetch = Just fetch}) vertexOptions) >>= streamResult
         blockedGoogle <- googleRun blockedGoogleFetch
         amStopReason blockedGoogle @?= StopError
-        amErrorMessage blockedGoogle @?= Just "Google prompt blocked: PROHIBITED_CONTENT. Safety rating: HARM_CATEGORY_SEXUALLY_EXPLICIT (HIGH)"
+        amErrorMessage blockedGoogle @?= Just "Google 拦截了提示，原因：PROHIBITED_CONTENT\n安全评级：HARM_CATEGORY_SEXUALLY_EXPLICIT (HIGH)"
         isRetryableAssistantError blockedGoogle @?= False
         emptyGoogle <- googleRun emptyFetch
-        amErrorMessage emptyGoogle @?= Just "Google stream ended without a finish reason after receiving 0 chunks"
+        amErrorMessage emptyGoogle @?= Just "Google 流结束时未收到停止原因，已收到 0 个数据块"
         isRetryableAssistantError emptyGoogle @?= True
         blockedVertex <- vertexRun blockedVertexFetch
         amErrorMessage blockedVertex
-          @?= Just "Google Vertex prompt blocked: PROHIBITED_CONTENT. Blocked by policy. Safety rating: HARM_CATEGORY_SEXUALLY_EXPLICIT (HIGH)"
+          @?= Just "Google Vertex 拦截了提示，原因：PROHIBITED_CONTENT\nBlocked by policy.\n安全评级：HARM_CATEGORY_SEXUALLY_EXPLICIT (HIGH)"
         isRetryableAssistantError blockedVertex @?= False
         emptyVertex <- vertexRun emptyFetch
-        amErrorMessage emptyVertex @?= Just "Google Vertex stream ended without a finish reason after receiving 0 chunks"
+        amErrorMessage emptyVertex @?= Just "Google Vertex 流结束时未收到停止原因，已收到 0 个数据块"
         isRetryableAssistantError emptyVertex @?= True
-    , testCase "多个安全评级用复数形式，没有类别的评级被跳过" do
+    , testCase "显示多个安全评级，跳过没有类别的评级" do
         formatGooglePromptBlockError "Google" (objectFromList [("safetyRatings", [aesonQQ|[{"category": "A"}, {"probability": "LOW"}, {"category": "B", "probability": "MEDIUM"}]|])])
-          @?= "Google prompt blocked: unknown reason. Safety ratings: A, B (MEDIUM)"
+          @?= "Google 拦截了提示，原因：未知\n安全评级：A、B (MEDIUM)"
     , testCase "HTTP 错误按 SDK 的格式给出消息" do
         (jsonFetch, _) <- constantFetch 400 [("content-type", "application/json; charset=UTF-8")] ["{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"The input token count (1196265) exceeds the maximum number of tokens allowed (1048575).\",\n    \"status\": \"INVALID_ARGUMENT\"\n  }\n}\n"]
         jsonResult <- streamGoogleGenerativeAI plainModel helloContext (withBase (\b -> b {prApiKey = Just "k", prFetch = Just jsonFetch}) googleOptions) >>= streamResult
@@ -839,17 +839,17 @@ streamErrorTests =
         (fetch, _) <- constantFetch 200 sseHeaders [sseBody [[aesonQQ|{"error": {"code": 503, "message": "overloaded", "status": "UNAVAILABLE"}}|]]]
         result <- streamGoogleGenerativeAI plainModel helloContext (withBase (\b -> b {prApiKey = Just "k", prFetch = Just fetch}) googleOptions) >>= streamResult
         amStopReason result @?= StopError
-        assertBool "消息以 got status 开头" (maybe False ("got status: UNAVAILABLE. " `T.isPrefixOf`) (amErrorMessage result))
+        assertBool "报告事件中的状态" (maybe False ("收到状态：UNAVAILABLE。" `T.isPrefixOf`) (amErrorMessage result))
     , testCase "没有 API 密钥时失败" do
         result <- streamGoogleGenerativeAISimple plainModel helloContext simpleStreamOptions >>= streamResult
-        amErrorMessage result @?= Just "No API key for provider: test-provider"
+        amErrorMessage result @?= Just "未设置 API 密钥，提供商：test-provider"
     , testCase "已取消的信号在发请求之前结束为 aborted" do
         (fetch, recorded) <- constantFetch 200 sseHeaders [""]
         controller <- newAbortController
         abort (controllerSignal controller)
         result <- streamGoogleGenerativeAI plainModel helloContext (withBase (\b -> b {prApiKey = Just "k", prFetch = Just fetch, prSignal = Just (controllerSignal controller)}) googleOptions) >>= streamResult
         amStopReason result @?= StopAborted
-        amErrorMessage result @?= Just "Request aborted"
+        amErrorMessage result @?= Just "请求已取消"
         requests <- readIORef recorded
         length requests @?= 0
     ]
@@ -895,7 +895,7 @@ retryTests =
           Just message -> do
             amStopReason message @?= StopError
             let err = fromMaybe "" (amErrorMessage message)
-            assertBool "错误注明延迟及上限" ("79201s retry delay (max: 1s)" `T.isInfixOf` err)
+            assertBool "错误注明延迟及上限" ("服务端要求等待 79201 秒后重试（重试延迟上限为 1 秒）" `T.isInfixOf` err)
             assertBool "保留 Google 错误" ("daily quota exhausted" `T.isInfixOf` err)
         requests <- readIORef recorded
         length requests @?= 1
@@ -1004,19 +1004,19 @@ vertexResolutionTests =
     , testCase "带发布者的模型名按 SDK 的规则展开" do
         vertexUrl "" VertexApiKeyEndpoint "anthropic/claude-x"
           @?= Right "https://aiplatform.googleapis.com/v1/publishers/anthropic/models/claude-x:streamGenerateContent?alt=sse"
-        vertexUrl "" VertexApiKeyEndpoint "a?b" @?= Left "invalid model parameter"
+        vertexUrl "" VertexApiKeyEndpoint "a?b" @?= Left "model 参数无效"
     , testCase "ADC 缺少项目或区域时失败" do
         (fetch, _) <- constantFetch 200 sseHeaders [""]
         let isolated = Map.fromList [("GOOGLE_CLOUD_PROJECT", ""), ("GCLOUD_PROJECT", ""), ("GOOGLE_CLOUD_LOCATION", "")]
         noProject <- streamGoogleVertex catalogVertexModel helloContext (withBase (\b -> b {prApiKey = Just "<authenticated>", prFetch = Just fetch, prEnv = Just isolated}) vertexOptions) >>= streamResult
         projectFromEnv <- lookupEnv "GOOGLE_CLOUD_PROJECT"
         when' (isNothing projectFromEnv) $
-          amErrorMessage noProject @?= Just "Vertex AI requires a project ID. Set GOOGLE_CLOUD_PROJECT/GCLOUD_PROJECT or pass project in options."
+          amErrorMessage noProject @?= Just "Vertex AI 需要项目编号。请设置 GOOGLE_CLOUD_PROJECT 或 GCLOUD_PROJECT，或在选项中传入 project。"
         noLocation <-
           streamGoogleVertex catalogVertexModel helloContext ((withBase (\b -> b {prFetch = Just fetch, prEnv = Just isolated}) vertexOptions) {streamExtra = GoogleVertexExtra Nothing Nothing (Just "p") Nothing}) >>= streamResult
         locationFromEnv <- lookupEnv "GOOGLE_CLOUD_LOCATION"
         when' (isNothing locationFromEnv) $
-          amErrorMessage noLocation @?= Just "Vertex AI requires a location. Set GOOGLE_CLOUD_LOCATION or pass location in options."
+          amErrorMessage noLocation @?= Just "Vertex AI 需要地区。请设置 GOOGLE_CLOUD_LOCATION，或在选项中传入 location。"
     ]
   where
     when' condition action = if condition then action else pure ()
@@ -1143,7 +1143,7 @@ vertexCredentialTests =
         path <- writeCredentials (A.object [("type", "authorized_user"), ("client_id", "c"), ("client_secret", "s"), ("refresh_token", "rt-unique-2")])
         (fetch, _) <- constantFetch 400 [("content-type", "application/json")] ["{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}"]
         result <- streamGoogleVertex catalogVertexModel helloContext (adcOptions fetch path) >>= streamResult
-        amErrorMessage result @?= Just "Google credentials token request failed with status 400: invalid_grant: Token has been expired or revoked."
+        amErrorMessage result @?= Just "请求 Google 凭据令牌失败，HTTP 状态码为 400: invalid_grant: Token has been expired or revoked."
     , testCase "凭据文件不存在时失败" do
         (fetch, _) <- constantFetch 200 sseHeaders [""]
         result <- streamGoogleVertex catalogVertexModel helloContext (adcOptions fetch "/nonexistent/baize-adc.json") >>= streamResult
@@ -1196,10 +1196,10 @@ interactionsStreamTests =
           constantFetch 200 sseHeaders [B.concat (map frame (take 1 recordedTurn ++ [[aesonQQ|{"event_type": "step.start", "index": 1, "step": {"type": "model_output"}}|], [aesonQQ|{"event_type": "step.delta", "index": 1, "delta": {"type": "text", "text": "Partial"}}|]]))]
         message <- streamGoogleInteractions interactionsModel helloContext (withBase (\b -> b {prFetch = Just fetch, prMaxRetries = Just 0}) interactionsOptions) >>= streamResult
         amStopReason message @?= StopError
-        assertBool "说明流提前结束" (maybe False ("Google stream ended before interaction.completed" `T.isInfixOf`) (amErrorMessage message))
+        assertBool "说明流提前结束" (maybe False ("Google 流在 interaction.completed 事件到达前结束" `T.isInfixOf`) (amErrorMessage message))
     , testCase "没有 Authorization 请求头时失败" do
         message <- streamGoogleInteractions interactionsModel helloContext (streamOptions (GoogleInteractionsExtra Nothing Nothing)) >>= streamResult
-        amErrorMessage message @?= Just "No credentials for provider: google-ai-ultra"
+        amErrorMessage message @?= Just "未设置凭据，提供商：google-ai-ultra"
     , testCase "无状态请求：支持的思考等级，不发采样设置" do
         (fetch, recorded) <- constantFetch 500 [] [""]
         let readFile' = Tool "read_file" "Read a file" (objectFromList [("type", "object"), ("properties", [aesonQQ|{"path": {"type": "string"}}|]), ("required", A.toJSON ["path" :: Text])]) Nothing
@@ -1250,7 +1250,7 @@ interactionsStreamTests =
         let fetch = Fetch $ \request -> waitAborted (requestSignal request) >> respond 200 [] []
         message <- streamGoogleInteractions interactionsModel helloContext (withBase (\b -> b {prFetch = Just fetch, prTimeoutMs = Just 20, prMaxRetries = Just 0}) interactionsOptions) >>= streamResult
         amStopReason message @?= StopError
-        assertBool "说明超时" (maybe False ("Google response headers timed out after 20ms" `T.isInfixOf`) (amErrorMessage message))
+        assertBool "说明超时" (maybe False ("Google 响应头在等待 20 毫秒后超时" `T.isInfixOf`) (amErrorMessage message))
     , testCase "流里的 error 事件结束请求" do
         (fetch, _) <- constantFetch 200 sseHeaders [frame [aesonQQ|{"event_type": "error", "error": {"message": "Backend exploded"}}|]]
         message <- streamGoogleInteractions interactionsModel helloContext (withBase (\b -> b {prFetch = Just fetch}) interactionsOptions) >>= streamResult
@@ -1330,10 +1330,10 @@ allowanceBody :: Text
 allowanceBody = encodeText (A.object [("error", A.object [("code", "too_many_requests"), ("message", A.String allowanceMessage)])])
 
 learnMore :: Text
-learnMore = "Learn more: https://ai.dev/connect"
+learnMore = "详情见 https://ai.dev/connect"
 
 allowanceHint :: Text
-allowanceHint = "Use a Gemini API key until then. " <> learnMore
+allowanceHint = "额度重置前可使用 Gemini API 密钥。" <> learnMore
 
 encodeText :: A.Value -> Text
 encodeText = TE.decodeUtf8 . BL.toStrict . A.encode
@@ -1361,21 +1361,21 @@ classify :: Int -> Text -> [(Text, Text)] -> GoogleInteractionsError
 classify status body headers = classifyGoogleInteractionsError status headers body "gemini-4-hydrogen"
 
 notOnPlanHint :: Text
-notOnPlanHint = "gemini-4-hydrogen is not available on the Google AI Ultra plan. Choose another model."
+notOnPlanHint = "模型「gemini-4-hydrogen」不在 Google AI Ultra 方案内，请选择其他模型。"
 
 interactionsErrorTests :: TestTree
 interactionsErrorTests =
   testGroup
     "Interactions 的错误"
     [ testCase "保留 Google 的额度文字，只补上重置时间（Retry-After 至少 5 分钟）与指南" do
-        classify 429 allowanceBody [("retry-after", "1050000")] @?= GoogleInteractionsError ("429 " <> allowanceMessage <> " Resets in 12d 3h. " <> learnMore) True
+        classify 429 allowanceBody [("retry-after", "1050000")] @?= GoogleInteractionsError ("429 " <> allowanceMessage <> " 额度将在 12 天 3 小时后重置。 " <> learnMore) True
         classify 429 allowanceBody [("retry-after", "30")] @?= GoogleInteractionsError ("429 " <> allowanceMessage <> " " <> learnMore) True
     , testCase "Google 的文字没说明时由配额违例、清洗过的文字或长的 Retry-After 说明额度" do
-        let reached = "Monthly Google AI Ultra allowance reached"
-        gieMessage (classify 429 (quotaBody "GenerateTokensPer30DaysPerUser" "1000000") []) @?= "429 Resource exhausted. " <> reached <> ". " <> allowanceHint
+        let reached = "已达到 Google AI Ultra 月度用量上限"
+        gieMessage (classify 429 (quotaBody "GenerateTokensPer30DaysPerUser" "1000000") []) @?= "429 Resource exhausted. " <> reached <> "。" <> allowanceHint
         assertBool "清洗过的文字" (reached `T.isInfixOf` gieMessage (classify 429 (messageBody "Rate limit exceeded (usage per month)") []))
         classify 429 (messageBody "Too many requests.") [("retry-after", "19104")]
-          @?= GoogleInteractionsError ("429 Too many requests. " <> reached <> " (resets in 5h 19m). " <> allowanceHint) True
+          @?= GoogleInteractionsError ("429 Too many requests. " <> reached <> "（将在 5 小时 19 分钟后重置）。" <> allowanceHint) True
     , testCase "额度为 0 表示计划不含这个模型" do
         classify 429 (quotaBody "GenerateRequestsPerMinutePerUserPerModel" "0") [] @?= GoogleInteractionsError ("429 Resource exhausted. " <> notOnPlanHint) True
         classify 429 zeroLimitBody [] @?= GoogleInteractionsError ("429 Rate limit exceeded for model gemini-4-argon (limit: 0 tokens per day) " <> notOnPlanHint) True
@@ -1385,20 +1385,20 @@ interactionsErrorTests =
         gieFinal (classify 429 (messageBody "Too many requests.") [("retry-after", "30")]) @?= False
     , testCase "说明计划外的模型" do
         let classify400 message = gieMessage (classifyGoogleInteractionsError 400 [] (encodeText (A.object [("error", A.object [("message", A.String message), ("code", "invalid_request")])])) "gemini-4-argon")
-            hint = "gemini-4-argon is not available on the Google AI Ultra plan. Choose another model."
+            hint = "模型「gemini-4-argon」不在 Google AI Ultra 方案内，请选择其他模型。"
         classify400 "Model gemini-4-argon is not supported for per-user quota requests." @?= "400 Model gemini-4-argon is not supported for per-user quota requests. " <> hint
         classify400 "Model gemini-4-argon isn't supported for this request." @?= "400 Model gemini-4-argon isn't supported for this request. " <> hint
     , testCase "JSON 数组形式的 401 请重新登录" do
         let body = encodeText [aesonQQ|[{"error": {"code": 401, "message": "Request had invalid authentication credentials.", "status": "UNAUTHENTICATED"}}]|]
-        gieMessage (classify 401 body []) @?= "401 Request had invalid authentication credentials. Run /login to sign in again."
+        gieMessage (classify 401 body []) @?= "401 Request had invalid authentication credentials. 请运行 /login 重新登录。"
     , testCase "区分范围不足、服务停用与没有计划" do
         let errorInfo reason =
               encodeText (A.toJSON [A.object [("error", A.object [("code", A.Number 403), ("message", "Permission denied."), ("details", A.toJSON [A.object [("@type", "type.googleapis.com/google.rpc.ErrorInfo"), ("reason", A.String reason)]])])]])
-        gieMessage (classify 403 (errorInfo "ACCESS_TOKEN_SCOPE_INSUFFICIENT") []) @?= "403 Permission denied. Run /login to sign in again."
-        gieMessage (classify 403 (messageBody "Request had insufficient authentication scopes.") []) @?= "403 Request had insufficient authentication scopes. Run /login to sign in again."
-        gieMessage (classify 403 (errorInfo "SERVICE_DISABLED") []) @?= "403 Permission denied. The Google AI Ultra plan is currently unavailable in Pi."
+        gieMessage (classify 403 (errorInfo "ACCESS_TOKEN_SCOPE_INSUFFICIENT") []) @?= "403 Permission denied. 请运行 /login 重新登录。"
+        gieMessage (classify 403 (messageBody "Request had insufficient authentication scopes.") []) @?= "403 Request had insufficient authentication scopes. 请运行 /login 重新登录。"
+        gieMessage (classify 403 (errorInfo "SERVICE_DISABLED") []) @?= "403 Permission denied. Pi 暂时无法使用 Google AI Ultra 方案。"
         gieMessage (classify 403 (messageBody "Permission denied.") [])
-          @?= "403 Permission denied. Your Google account does not have an eligible Google AI Ultra plan. Upgrade at https://ai.dev/ultra, or use a Gemini API key."
+          @?= "403 Permission denied. 此 Google 账号没有符合条件的 Google AI Ultra 方案。请前往 https://ai.dev/ultra 升级，或使用 Gemini API 密钥。"
     , testCase "从 SSE 的 error 帧读出消息" do
         let body = "event: error\ndata: {\"error\":{\"message\":\"Function call is missing a thought_signature.\",\"code\":\"invalid_request\"},\"event_type\":\"error\"}\n\n"
         classify 400 body [] @?= GoogleInteractionsError "400 Function call is missing a thought_signature." False
@@ -1413,7 +1413,7 @@ interactionsErrorTests =
     , testCase "计划不含的模型在两个层面都不重试" do
         (result, calls) <- runResponses [(429, [], zeroLimitBody), (429, [], zeroLimitBody)]
         calls @?= 1
-        assertBool "说明计划不含" (maybe False ("is not available on the Google AI Ultra plan" `T.isInfixOf`) (amErrorMessage result))
+        assertBool "说明计划不含" (maybe False ("不在 Google AI Ultra 方案内" `T.isInfixOf`) (amErrorMessage result))
         isRetryableAssistantError result @?= False
     , testCase "每分钟的 429 重试后流出回答" do
         let events =

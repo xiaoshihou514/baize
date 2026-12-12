@@ -3,7 +3,7 @@
 -- 用于测试与演示的内存提供商，回复按脚本给出，对应上游 providers/faux.ts。
 --
 -- 回复按请求开始的顺序从队列里取；队列空时得到一个 errorMessage 为
--- "No more faux responses queued" 的出错回复。文字、思考与工具参数按若干词元大小的片段流出，
+-- 「没有剩余的模拟响应」的出错回复。文字、思考与工具参数按若干词元大小的片段流出，
 -- 用量按约 4 个字符一个词元估算；带会话 id 且缓存保留不是 none 时模拟提示缓存的读写。
 module Baize.Faux
   ( -- * 内容构造
@@ -215,7 +215,7 @@ fauxProvider options = do
           reportOk (streamBase streamOpts) model
           case step of
             Nothing -> do
-              message <- errorReply api model "No more faux responses queued"
+              message <- errorReply api model "没有剩余的模拟响应"
               estimated <- withUsageEstimate message context streamOpts promptCache
               adjustSinkMessage sink (const estimated)
               emitError sink ErrorError
@@ -242,8 +242,8 @@ fauxProvider options = do
               , deferredModelId (deHandle found) == deferredModelId deferredHandle
               , deferredApi (deHandle found) == deferredApi deferredHandle ->
                   pure found
-            _ -> failWith ("Unknown faux deferred response: " <> deferredId deferredHandle)
-          when (deCancelled entry) $ failWith ("Faux deferred response was cancelled: " <> deferredId deferredHandle)
+            _ -> failWith ("未知的模拟延迟响应：" <> deferredId deferredHandle)
+          when (deCancelled entry) $ failWith ("模拟延迟响应已取消：" <> deferredId deferredHandle)
           if dePendingFetches entry > 0
             then do
               modifyIORef' deferredResponses (Map.insert (deferredId deferredHandle) entry {dePendingFetches = dePendingFetches entry - 1})
@@ -457,7 +457,7 @@ schedule (Pacing _ _ rate) chunk = case rate of
 abortWith' :: Sink phase -> IO ()
 abortWith' sink = do
   now <- nowMillis
-  adjustSinkMessage sink (\m -> m {amErrorMessage = Just "Request was aborted", amTimestamp = now})
+  adjustSinkMessage sink (\m -> m {amErrorMessage = Just "请求已取消", amTimestamp = now})
   emitError sink ErrorAborted
 
 -- 把一条完整的回复按片段流出。
@@ -529,7 +529,7 @@ finishReply response message = do
   let restore m = m {amContent = amContent message, amUsage = amUsage message}
   adjustResponse response (\m -> (restore m) {amErrorMessage = amErrorMessage message, amResponseId = amResponseId message, amDeferred = amDeferred message})
   case amStopReason message of
-    StopPending -> failWith "Faux response ended without a stop reason"
+    StopPending -> failWith "模拟响应流结束时未收到停止原因"
     StopError -> emitError (responseSink response) ErrorError
     StopAborted -> emitError (responseSink response) ErrorAborted
     StopStop -> succeed response DoneStop

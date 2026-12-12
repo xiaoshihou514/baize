@@ -62,7 +62,7 @@ streamGoogleGenerativeAISimple model context options = case prApiKey (streamBase
             (buildBaseOptions model (transcriptMessages context) Nothing options)
               { streamExtra = GoogleExtra {ggToolChoice = simpleToolChoice (seToolChoice (streamExtra options)), ggThinking = Just thinking}
               }
-  _ -> failedStream model options ("No API key for provider: " <> modelProviderOf model)
+  _ -> failedStream model options ("未设置 API 密钥，提供商：" <> modelProviderOf model)
 
 -- | generateContent 流式请求的网址。模型没有 baseUrl 时用 SDK 的默认端点与 v1beta；
 -- 有 baseUrl 时它已经带着版本路径，不再追加。
@@ -76,7 +76,7 @@ generativeLanguageUrl baseUrl modelName = do
   where
     -- SDK 的 tModel：Gemini API 的模型名以 models/ 或 tunedModels/ 开头，否则补上 models/。
     modelPath name
-      | T.null name = Left "model is required and must be a string"
-      | any (`T.isInfixOf` name) ["..", "?", "&"] = Left "invalid model parameter"
+      | T.null name = Left "model 为必填项，必须是字符串"
+      | any (`T.isInfixOf` name) ["..", "?", "&"] = Left "model 参数无效"
       | "models/" `T.isPrefixOf` name || "tunedModels/" `T.isPrefixOf` name = Right name
       | otherwise = Right ("models/" <> name)

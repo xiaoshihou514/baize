@@ -69,7 +69,7 @@ streamGoogleInteractions :: Model 'GoogleInteractions -> TranscriptContext -> Ap
 streamGoogleInteractions model context options =
   runAdapter model base Nothing $ \adapter sink -> do
     let hasAuthorization = any ((== "authorization") . T.toLower . fst) (maybe [] providerHeaderEntries (prHeaders base))
-    unless hasAuthorization $ failWith ("No credentials for provider: " <> modelProviderOf model)
+    unless hasAuthorization $ failWith ("未设置凭据，提供商：" <> modelProviderOf model)
     let url = trimTrailingSlashes (modelBaseUrlOf model) <> "/interactions:createPerUserQuota"
     timestamp <- nowMillis
     payload <- applyPayloadHook adapter (buildInteractionRequest model context (streamMaxTokens options) (streamExtra options) timestamp)
@@ -93,13 +93,13 @@ streamGoogleInteractions model context options =
     aborted <- isAborted (adapterSignal adapter)
     when aborted (throwIO (Aborted Nothing))
     -- 在 interaction.completed 之前关闭的流是被打断的一轮，不是一个短的回答。
-    status <- readIORef (csStatus state) >>= maybe (failWith "Google stream ended before interaction.completed") pure
+    status <- readIORef (csStatus state) >>= maybe (failWith "Google 流在 interaction.completed 事件到达前结束") pure
     adjustResponse response (\m -> m {amRawStopReason = Just status})
     case status of
       "completed" -> succeed response DoneStop
       "requires_action" -> succeed response DoneToolUse
       "incomplete" -> succeed response DoneLength
-      _ -> failWith ("Interaction ended with status " <> status)
+      _ -> failWith ("交互已结束，状态为 " <> status)
   where
     base = streamBase options
     fromPairs pairs = ProviderHeaders [(name, Just value) | (name, value) <- pairs]
@@ -157,7 +157,7 @@ withHeaderTimeout timeoutMs callerSignal action = case timeoutMs of
     unlink <- onAbort callerSignal (controllerAbortWith controller)
     let timer = do
           threadDelay (ms * 1000)
-          controllerAbortWith controller (toException (ProviderFailure ("Google response headers timed out after " <> T.pack (show ms) <> "ms")))
+          controllerAbortWith controller (toException (ProviderFailure ("Google 响应头在等待 " <> T.pack (show ms) <> " 毫秒后超时")))
     response <- withAsync timer (\_ -> action (controllerSignal controller)) `onException` unlink
     pure response {responseClose = responseClose response >> unlink}
   _ -> action callerSignal
@@ -360,7 +360,7 @@ handleEvent model response state event = case jsonLookup "event_type" event >>= 
       adjustResponse response (\m -> m {amUsage = withCalculatedCost model converted})
     forM_ (jsonLookup "status" interaction >>= jsonText) (writeIORef (csStatus state) . Just)
   Just "error" ->
-    failWith (fromMaybe "Google stream error" (jsonLookup "error" event >>= jsonValueObject >>= jsonLookup "message" >>= jsonText))
+    failWith (fromMaybe "Google 流发生错误" (jsonLookup "error" event >>= jsonValueObject >>= jsonLookup "message" >>= jsonText))
   _ -> pure ()
   where
     stepIndex = jsonLookup "index" event >>= jsonInt

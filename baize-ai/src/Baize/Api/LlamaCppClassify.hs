@@ -141,12 +141,12 @@ questionLabels = \case
     let keys = map fst criteria
         count = length keys
      in if count < 2 || count > length choiceLabels
-          then Left ("A choice question needs 2 to " <> showInt (length choiceLabels) <> " options, got " <> showInt count)
+          then Left ("选择题须有 2 至 " <> showInt (length choiceLabels) <> " 个选项，实际有 " <> showInt count <> " 个")
           else Right (take count choiceLabels, keys)
   ScoreQuestion _ levels ->
     let count = length levels
      in if count < 2 || count > length scoreLabels
-          then Left ("A score question needs 2 to " <> showInt (length scoreLabels) <> " levels, got " <> showInt count)
+          then Left ("评分题须有 2 至 " <> showInt (length scoreLabels) <> " 个级别，实际有 " <> showInt count <> " 个")
           else let labels = take count scoreLabels in Right (labels, labels)
   BoolQuestion {} -> Right (boolLabels, ["true", "false"])
 
@@ -193,7 +193,7 @@ renderOverview context =
 -- 对一个请求的所有问题都相同，所以服务器的提示缓存只评估一次。
 renderQuestion :: ClassifierContext -> Text -> Either Text LabeledQuestion
 renderQuestion context questionId = do
-  question <- maybe (Left ("Unknown question: " <> questionId)) Right (lookup questionId (ccQuestions context))
+  question <- maybe (Left ("未知问题：「" <> questionId <> "」")) Right (lookup questionId (ccQuestions context))
   (labels, keys) <- questionLabels question
   let state = renderState (ccState context)
       final = renderTask question (Just labels) <> "\n\n" <> answerInstruction question
@@ -279,7 +279,7 @@ tokenIds body = case jsonValueObject body >>= jsonLookup "tokens" >>= jsonList o
           Nothing -> Just token
      in maybe unexpected pure (value >>= jsonInt)
   where
-    unexpected = failWith (label <> " returned an unexpected tokenization")
+    unexpected = failWith (label <> " 返回了意外的分词结果")
 
 tokenize :: RequestContext -> Text -> IO [Int]
 tokenize request content =
@@ -322,9 +322,9 @@ labelTokens request labels = do
         atomicModifyIORef' labelTokenCache (\cache -> (Map.insert key token cache, ()))
         pure token
   let step acc (labelText, token) = case token of
-        Nothing -> failWith ("Label \"" <> labelText <> "\" is not a single token for " <> modelId)
+        Nothing -> failWith ("标签「" <> labelText <> "」在模型「" <> modelId <> "」中不是单个词元")
         Just tokenId
-          | tokenId `elem` acc -> failWith ("Labels share a token for " <> modelId <> ": " <> T.intercalate ", " labels)
+          | tokenId `elem` acc -> failWith ("模型「" <> modelId <> "」中的标签共用了词元：" <> T.intercalate "、" labels)
           | otherwise -> pure (acc ++ [tokenId])
   foldM step [] (zip labels ids)
 
@@ -341,7 +341,7 @@ renderPrompt request content = do
           ]
       )
       False
-  prompt <- maybe (failWith (label <> " did not return a prompt")) pure (jsonValueObject body >>= jsonLookup "prompt" >>= jsonText)
+  prompt <- maybe (failWith (label <> " 未返回提示")) pure (jsonValueObject body >>= jsonLookup "prompt" >>= jsonText)
   -- 有的模板总给回复打开一个推理块。立即关上它，留下一个空块（关闭思考的模板也是这样），
   -- 下一个词元就是答案。
   pure (if "<think>" `T.isSuffixOf` prompt then prompt <> "</think>" else prompt)
@@ -367,7 +367,7 @@ nextTokenLogprobs request prompt tokens depth = do
   let first = case jsonValueObject body >>= jsonLookup "completion_probabilities" >>= jsonList of
         Just (entry : _) -> jsonValueObject entry
         _ -> Nothing
-  topLogprobs <- maybe (failWith (label <> " did not return token probabilities")) pure (first >>= jsonLookup "top_logprobs" >>= jsonList)
+  topLogprobs <- maybe (failWith (label <> " 未返回词元概率")) pure (first >>= jsonLookup "top_logprobs" >>= jsonList)
   let byToken =
         Map.fromList
           [ (tokenId, logprob)
@@ -392,22 +392,22 @@ classifyQuestion request context questionId question temperature = do
   logprobs <- readout depths []
   let missing = [labelText | (labelText, Nothing) <- zip (lqLabels rendered) logprobs]
   unless (null missing) $
-    failWith (label <> " did not rank labels " <> T.intercalate ", " missing <> " for " <> questionId <> " within the top " <> showInt deepest <> " tokens")
+    failWith (label <> " 为问题「" <> questionId <> "」返回的前 " <> showInt deepest <> " 个词元中没有标签：" <> T.intercalate "、" missing)
   let values = [value | Just value <- logprobs]
   when (all (<= underflowLogprob) values) $
-    failWith (clfId (rcModel request) <> " gave no probability to any answer label for " <> questionId)
+    failWith ("模型「" <> clfId (rcModel request) <> "」未给问题「" <> questionId <> "」的任何答案标签分配概率")
   pure (answerFromProbabilities question (lqKeys rendered) (labelProbabilities values temperature))
 
 -- | 分类的实现：读出答案标签的下一词元概率。
 llamaCppClassifyApi :: ClassifierApi'
 llamaCppClassifyApi = ClassifierApi' $ \model context options ->
-  runClassifier model options (formatOperationError (Just (label <> " error"))) $ \_ -> do
+  runClassifier model options (formatOperationError (Just (label <> " API 错误"))) $ \_ -> do
     when (clfApi model /= LlamaCppClassify) $
-      failWith ("Unsupported classifier API: " <> classifierApiText (clfApi model))
-    unless (null (ccImages context)) $ failWith (label <> " classification does not support image input")
+      failWith ("不支持的分类 API：" <> classifierApiText (clfApi model))
+    unless (null (ccImages context)) $ failWith (label <> " 的分类接口不支持图片输入")
     let temperature = maybe 1 id (classifierTemperature options)
     unless (temperature > 0 && not (isInfinite temperature)) $
-      failWith ("Temperature must be a positive number, got " <> jsNumberText temperature)
+      failWith ("温度必须是有限正数，实际为 " <> jsNumberText temperature)
     -- 在第一个请求之前校验全部问题。
     forM_ (ccQuestions context) $ \(questionId, _) -> either failWith (const (pure ())) (renderQuestion context questionId)
     let request = RequestContext {rcModel = model, rcRoot = llamaServerRoot (clfBaseUrl model), rcOptions = classifierBase options}

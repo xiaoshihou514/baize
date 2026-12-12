@@ -123,7 +123,7 @@ toolResult callId name output = MToolResult (toolResultMessage callId name [plai
 synthetic :: Text -> Text -> Message
 synthetic callId name =
   MToolResult
-    (toolResultMessage callId name [plain "No result provided"] True) {trTimestamp = syntheticTimestamp}
+    (toolResultMessage callId name [plain "没有收到这次工具调用的结果"] True) {trTimestamp = syntheticTimestamp}
 
 systemText :: Text -> Message
 systemText content = MSystem (SystemMessage (SystemText content) [] [] [] 0)

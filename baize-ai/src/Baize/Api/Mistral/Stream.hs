@@ -47,7 +47,7 @@ mapChatStopReason = \case
   "length" -> StoppedWith DoneLength
   "model_length" -> StoppedWith DoneLength
   "tool_calls" -> StoppedWith DoneToolUse
-  other -> ProviderStopped ("Provider stopped with: " <> other)
+  other -> ProviderStopped ("提供商停止，原因：" <> other)
 
 -- 正在增长的文本或思考块与它的内容下标。
 data OpenBlock = OpenTextBlock !Int | OpenThinkingBlock !Int
@@ -92,9 +92,9 @@ consumeChatStream model options response httpResponse = do
 -- 一个事件必须是带 choices 数组的对象。
 parseChunk :: Text -> IO JsonObject
 parseChunk payload = case A.eitherDecodeStrict (TE.encodeUtf8 payload) of
-  Left err -> failWith ("Invalid Mistral streaming event: " <> T.pack err)
+  Left err -> failWith ("Mistral 流事件无效：" <> T.pack err)
   Right (A.Object chunk) | Just (A.Array _) <- jsonLookup "choices" chunk -> pure chunk
-  Right _ -> failWith "Invalid Mistral streaming event"
+  Right _ -> failWith "Mistral 流事件无效"
 
 -- 处理一个 CompletionChunk。
 handleChunk :: Model 'MistralConversations -> Response -> IORef StreamState -> JsonObject -> IO ()
@@ -216,8 +216,8 @@ finishCurrentBlock response state = do
 -- 一个工具调用增量。第一次见到它的键时打开工具调用块；参数原文逐段追加。
 handleToolCall :: Response -> IORef StreamState -> JsonValue -> IO ()
 handleToolCall response state value = do
-  call <- maybe (failWith "Invalid Mistral streaming event") pure (jsonValueObject value)
-  function <- maybe (failWith "Invalid Mistral streaming event") pure (jsonLookup "function" call >>= jsonValueObject)
+  call <- maybe (failWith "Mistral 流事件无效") pure (jsonValueObject value)
+  function <- maybe (failWith "Mistral 流事件无效") pure (jsonLookup "function" call >>= jsonValueObject)
   finishCurrentBlock response state
   let index = jsonLookup "index" call >>= jsonInt
       callId = case jsonLookup "id" call >>= jsonText of

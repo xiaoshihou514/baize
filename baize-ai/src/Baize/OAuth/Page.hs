@@ -20,12 +20,12 @@ escapeHtml = T.concatMap $ \case
   c -> T.singleton c
 
 -- 页面模板。各段文字已转义。
-renderPage :: Text -> Text -> Text -> Maybe Text -> Text
-renderPage title heading message details =
+renderPage :: Text -> Text -> Text -> Text -> Maybe Text -> Text
+renderPage language title heading message details =
   T.intercalate
     "\n"
     [ "<!doctype html>"
-    , "<html lang=\"en\">"
+    , "<html lang=\"" <> language <> "\">"
     , "<head>"
     , "  <meta charset=\"utf-8\" />"
     , "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />"
@@ -106,8 +106,8 @@ renderPage title heading message details =
 
 -- | 登录成功的页面。
 oauthSuccessHtml :: Text -> Text
-oauthSuccessHtml message = renderPage "Authentication successful" "Authentication successful" message Nothing
+oauthSuccessHtml message = renderPage "en" "Authentication successful" "Authentication successful" message Nothing
 
 -- | 登录失败的页面，可以附带细节。
 oauthErrorHtml :: Text -> Maybe Text -> Text
-oauthErrorHtml message details = renderPage "Authentication failed" "Authentication failed" message details
+oauthErrorHtml message details = renderPage "zh-CN" "身份验证失败" "身份验证失败" message details

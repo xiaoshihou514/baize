@@ -35,7 +35,7 @@ newtype SessionCleanupFailed = SessionCleanupFailed [SomeException]
   deriving (Show)
 
 instance Exception SessionCleanupFailed where
-  displayException _ = "Failed to cleanup session resources"
+  displayException _ = "无法清理会话资源"
 
 -- | 运行全部清理函数。有失败时在全部运行之后抛出『SessionCleanupFailed』。
 cleanupSessionResources :: Maybe Text -> IO ()

@@ -231,14 +231,14 @@ validateRetryDelayMs delayMs options = do
   let maxDelay = fromMaybe defaultMaxRetryDelayMs (prMaxRetryDelayMs options)
   when (maxDelay > 0 && delayMs > maxDelay) $
     throwIO . RetryDelayExceeded $
-      "Server requested " <> T.pack (show (ceilingSeconds delayMs)) <> "s retry delay (max: " <> T.pack (show (ceilingSeconds maxDelay)) <> "s)"
+      "服务端要求等待 " <> T.pack (show (ceilingSeconds delayMs)) <> " 秒后重试（重试延迟上限为 " <> T.pack (show (ceilingSeconds maxDelay)) <> " 秒）"
   pure delayMs
   where
     ceilingSeconds ms = (ms + 999) `div` 1000
 
 normalizeTimeoutMs :: Maybe Int -> IO (Maybe Int)
 normalizeTimeoutMs = \case
-  Just value | value < 0 -> failWith ("Invalid timeoutMs: " <> T.pack (show value))
+  Just value | value < 0 -> failWith ("timeoutMs 不能为负数：" <> T.pack (show value))
   other -> pure other
 
 -- 错误响应的友好说明：用量上限时说明计划与重置时间。
@@ -253,12 +253,12 @@ parseErrorResponse now status statusText raw =
                 _ -> ""
               friendly
                 | regexTest usageLimitPattern code || status == 429 =
-                    let plan = maybe "" (\p -> " (" <> T.toLower p <> " plan)") (truthyText "plan_type" err)
+                    let plan = maybe "" (\p -> "（" <> T.toLower p <> " 方案）") (truthyText "plan_type" err)
                         minutes = case jsonLookup "resets_at" err >>= jsonDouble of
                           Just resetsAt | resetsAt /= 0 -> Just (max 0 (jsRound ((resetsAt * 1000 - fromIntegral now) / 60000)))
                           _ -> Nothing
-                        when' = maybe "" (\m -> " Try again in ~" <> T.pack (show m) <> " min.") minutes
-                     in Just (T.strip ("You have hit your ChatGPT usage limit" <> plan <> "." <> when'))
+                        when' = maybe "" (\m -> "大约 " <> T.pack (show m) <> " 分钟后可再试。") minutes
+                     in Just (chatGptLimitMessage <> plan <> "。" <> when')
                 | otherwise = Nothing
               message = case truthyText "message" err of
                 Just value -> value
@@ -269,7 +269,7 @@ parseErrorResponse now status statusText raw =
     fallback
       | not (T.null raw) = raw
       | not (T.null statusText) = statusText
-      | otherwise = "Request failed"
+      | otherwise = "请求失败"
     usageLimitPattern = jsRegexCaseless "usage_limit_reached|usage_not_included|rate_limit_exceeded"
     jsRound :: Double -> Int
     jsRound x = floor (x + 0.5)
@@ -277,10 +277,13 @@ parseErrorResponse now status statusText raw =
       Just value | not (T.null value) -> Just value
       _ -> Nothing
 
+chatGptLimitMessage :: Text
+chatGptLimitMessage = "已达到 ChatGPT 用量上限"
+
 -- 认证与请求头
 
 extractAccountId :: Text -> IO Text
-extractAccountId token = maybe (failWith "Failed to extract accountId from token") pure $ do
+extractAccountId token = maybe (failWith "无法从令牌中提取 accountId") pure $ do
   payloadPart <- case T.splitOn "." token of
     [_, payload, _] -> Just payload
     _ -> Nothing
@@ -470,12 +473,12 @@ codexEvents observer output next = do
                           (Just value, _) -> value
                           (Nothing, Just value) -> value
                           _ -> jsonStringify event
-                    throwIO (CodexApiError ("Codex error: " <> shown) code)
+                    throwIO (CodexApiError ("Codex 错误：" <> shown) code)
                   Just "response.failed" -> do
                     let err = jsonLookup "response" object >>= jsonValueObject >>= jsonLookup "error" >>= jsonValueObject
                         code = err >>= jsonLookup "code" >>= jsonText
                         message = nonEmpty (err >>= jsonLookup "message" >>= jsonText)
-                    throwIO (CodexApiError (fromMaybe "Codex response failed" message) code)
+                    throwIO (CodexApiError (fromMaybe "Codex 响应失败" message) code)
                   Just kind
                     | kind `elem` ["response.done", "response.completed", "response.incomplete"] -> do
                         let response = jsonLookup "response" object >>= jsonValueObject
@@ -513,7 +516,7 @@ codexSseSource signal response = do
               then loop
               else case A.eitherDecodeStrict (TE.encodeUtf8 payload) of
                 Right value -> pure (Just value)
-                Left err -> throwIO (CodexProtocolError ("Invalid Codex SSE JSON: " <> T.pack err))
+                Left err -> throwIO (CodexProtocolError ("Codex SSE 事件的 JSON 无效：" <> T.pack err))
   pure loop
 
 -- WebSocket 上的事件，直到终止事件之后连接关闭或流结束。
@@ -525,17 +528,17 @@ webSocketSource socket signal idleTimeoutMs = do
           WaitAborted reason -> throwIO reason
           WaitIdle -> do
             closeSocketSilently socket 1000 "idle_timeout"
-            failWith ("WebSocket idle timeout after " <> T.pack (show (fromMaybe 0 idleTimeoutMs)) <> "ms")
+            failWith ("WebSocket 空闲 " <> T.pack (show (fromMaybe 0 idleTimeoutMs)) <> " 毫秒后超时")
           WaitEvent (SocketMessage text)
             | T.null text -> loop
             | otherwise -> case A.eitherDecodeStrict (TE.encodeUtf8 text) of
-                Left err -> throwIO (CodexProtocolError ("Invalid Codex WebSocket JSON: " <> T.pack err))
+                Left err -> throwIO (CodexProtocolError ("Codex WebSocket 消息的 JSON 无效：" <> T.pack err))
                 Right value -> do
                   let kind = jsonValueObject value >>= jsonLookup "type" >>= jsonText
                   when (kind `elem` map Just ["response.completed", "response.done", "response.incomplete"]) $
                     writeIORef sawCompletion True
                   pure (Just value)
-          WaitEvent (SocketError message) -> failWith (if T.null message then "WebSocket error" else message)
+          WaitEvent (SocketError message) -> failWith (if T.null message then "WebSocket 错误" else message)
           WaitEvent (SocketClosed code reason) -> do
             completed <- readIORef sawCompletion
             if completed then pure Nothing else failWith (closeEventMessage code reason)
@@ -609,7 +612,7 @@ streamOpenAICodexResponsesWith hooks model context options =
     forM_ configurationUpdateEffort $ \effort -> adjustSinkMessage sink (\m -> m {amProviderThinkingLevel = Just effort})
     apiKey <- case prApiKey base of
       Just key | not (T.null key) -> pure key
-      _ -> failWith ("No API key for provider: " <> modelProviderOf model)
+      _ -> failWith ("未设置 API 密钥，提供商：" <> modelProviderOf model)
     accountId <- extractAccountId apiKey
     grammarProperties <-
       either failWith pure $
@@ -667,9 +670,9 @@ streamOpenAICodexResponsesWith hooks model context options =
           message <- responsesOutputMessage output
           response <- startResponsesOutput output
           case amStopReason message of
-            StopPending -> failWith "Codex stream ended without a stop reason"
-            StopError -> failWith (fromMaybe "An unknown error occurred" (amErrorMessage message))
-            StopAborted -> failWith (fromMaybe "An unknown error occurred" (amErrorMessage message))
+            StopPending -> failWith "Codex 流结束时未收到停止原因"
+            StopError -> failWith (fromMaybe "发生未知错误" (amErrorMessage message))
+            StopAborted -> failWith (fromMaybe "发生未知错误" (amErrorMessage message))
             StopStop -> succeed response DoneStop
             StopLength -> succeed response DoneLength
             StopToolUse -> succeed response DoneToolUse
@@ -789,7 +792,7 @@ streamOpenAICodexResponsesWith hooks model context options =
                       callerAborted <- isAborted signal
                       if callerAborted
                         then throwIO timedOut
-                        else failWith ("Codex SSE response headers timed out after " <> T.pack (show (fromMaybe 0 httpTimeoutMs)) <> "ms")
+                        else failWith ("Codex SSE 响应头在等待 " <> T.pack (show (fromMaybe 0 httpTimeoutMs)) <> " 毫秒后超时")
                 forM_ (prOnResponse base) $ \callback ->
                   callback ProviderResponse {responseStatus = responseStatusCode response, responseHeaders = responseHeaderList response} (toAnyModel model)
                 let status = responseStatusCode response
@@ -817,7 +820,8 @@ streamOpenAICodexResponsesWith hooks model context options =
               | Just (aborted :: Aborted) <- fromException e -> throwIO aborted
               | attempt < maxRetries
               , not (isJust (fromException e :: Maybe RetryDelayExceeded))
-              , not ("usage limit" `T.isInfixOf` formatThrownValue e) -> do
+              , let message = formatThrownValue e
+              , not (chatGptLimitMessage `T.isPrefixOf` message || "usage limit" `T.isInfixOf` message) -> do
                   -- 网络错误也重试。
                   codexSleep hooks signal (baseDelayMs * 2 ^ attempt)
                   fetchWithRetry (attempt + 1)

@@ -68,7 +68,7 @@ cliMain = do
   case result of
     Right () -> pure ()
     Left (err :: SomeException) -> do
-      TIO.hPutStrLn stderr ("Error: " <> T.pack (maybe (displayException err) displayException (fromException @CliError err)))
+      TIO.hPutStrLn stderr ("错误：" <> T.pack (maybe (displayException err) displayException (fromException @CliError err)))
       exitFailure
 
 -- | 支持 OAuth 登录的提供商，保持给定的顺序。
@@ -88,8 +88,8 @@ runCli io providers = \case
           _ -> chooseProvider
         case find ((== selectedId) . providerId . fst) available of
           Just (provider, oauth) | not (T.null selectedId) -> login io provider oauth
-          _ -> throwIO (CliError ("Unknown provider: " <> selectedId))
-    | otherwise -> throwIO (CliError ("Unknown command: " <> command))
+          _ -> throwIO (CliError ("未知的提供商：" <> selectedId))
+    | otherwise -> throwIO (CliError ("未知的命令：" <> command))
   where
     available = oauthProviders providers
     usage =
@@ -129,7 +129,7 @@ answerPrompt io authPrompt = maybe id raceAbort (promptSignal authPrompt) $ case
     forM_ (zip [1 :: Int ..] options) $ \(index, option) ->
       cliPutLine io ("  " <> showText index <> ". " <> optionLabel option)
     answer <- cliPrompt io ("Enter number (1-" <> showText (length options) <> "): ")
-    maybe (throwIO (CliError "Invalid selection")) (pure . optionId) (pick answer options)
+    maybe (throwIO (CliError "选择无效")) (pure . optionId) (pick answer options)
   PromptText message placeholder -> ask message placeholder
   PromptSecret message placeholder -> ask message placeholder
   PromptManualCode message placeholder -> ask message placeholder

@@ -307,14 +307,14 @@ openRouterImagesTests =
         (emptyFetch, _) <- constantFetch (jsonReply (j "{\"data\":[]}"))
         emptyData <- generateImagesWith openRouterImagesApi fluxModel (promptOnly "A compass") (imagesWith (requestWith emptyFetch))
         aiStopReason emptyData @?= ResultError
-        aiErrorMessage emptyData @?= Just "Provider returned no images"
+        aiErrorMessage emptyData @?= Just "提供商未返回图片"
         (missingFetch, _) <-
           constantFetch . jsonReply $
             j "{\"created\":1,\"data\":[{\"b64_json\":\"ZmFrZS1wbmc=\",\"media_type\":\"image/png\"},{\"b64_json\":\"ZmFrZS1wbmc=\"}]}"
         missing <- generateImagesWith openRouterImagesApi fluxModel (promptOnly "A compass") (imagesWith (requestWith missingFetch))
         aiStopReason missing @?= ResultError
         aiOutput missing @?= []
-        aiErrorMessage missing @?= Just "Provider returned an image without a media type"
+        aiErrorMessage missing @?= Just "提供商返回的图片缺少媒体类型"
     ]
 
 -- openrouter-chat-images
@@ -381,7 +381,7 @@ openRouterChatImagesTests =
         let model = chatImageModel "openai/gpt-5-image" [ImageModality, TextModality] (costOf 10 10 1.25 0)
         output <- generateImagesWith openRouterChatImagesApi model (promptOnly "A compass rose") (imagesWith (requestWith fetch))
         aiStopReason output @?= ResultError
-        aiErrorMessage output @?= Just "Provider finish_reason: error"
+        aiErrorMessage output @?= Just "提供商的结束原因：error"
         aiOutput output @?= []
         aiResponseId output @?= Just "gen-err-1"
         (costTotal . usageCost <$> aiUsage output) @?= Just 0
@@ -393,15 +393,18 @@ openRouterChatImagesTests =
               generateImagesWith openRouterChatImagesApi model (promptOnly "A compass rose") (imagesWith (requestWith fetch))
         empty <- run (j "{\"id\":\"gen-empty\",\"error\":{\"message\":null,\"code\":null},\"choices\":[]}")
         aiStopReason empty @?= ResultError
-        aiErrorMessage empty @?= Just "Provider returned no choices"
+        aiErrorMessage empty @?= Just "提供商未返回任何补全选项"
         fallback <-
           run (j "{\"id\":\"gen-choice-err\",\"error\":{\"code\":503,\"message\":\"Top-level error\"},\"choices\":[{\"finish_reason\":\"error\",\"error\":{\"message\":\"   \",\"code\":\"\"},\"message\":{\"role\":\"assistant\",\"content\":null}}]}")
         aiStopReason fallback @?= ResultError
         aiErrorMessage fallback @?= Just "Top-level error"
+        codeOnly <- run (j "{\"error\":{\"code\":\"image_generation_error\"},\"choices\":[]}")
+        aiStopReason codeOnly @?= ResultError
+        aiErrorMessage codeOnly @?= Just "提供商错误 (image_generation_error)"
         native <-
           run (j "{\"id\":\"gen-native-reason\",\"choices\":[{\"finish_reason\":\"error\",\"native_finish_reason\":\"IMAGE_SAFETY\",\"message\":{\"role\":\"assistant\",\"content\":null}}]}")
         aiStopReason native @?= ResultError
-        aiErrorMessage native @?= Just "Provider finish_reason: error (native_finish_reason: IMAGE_SAFETY)"
+        aiErrorMessage native @?= Just "提供商的结束原因：error（原始结束原因：IMAGE_SAFETY）"
     , testCase "成功时采信 OpenRouter 报告的 usage.cost" do
         (fetch, _) <-
           chatImagesFetch $
@@ -514,7 +517,7 @@ piImageTests =
         result <- generateImagesWith piImageApi piImageModel (promptOnly "A red fox in the snow") (imagesWith (requestWith fetch))
         aiStopReason result @?= ResultError
         aiOutput result @?= []
-        assertContains (aiErrorMessage result) "invalid image block"
+        assertContains (aiErrorMessage result) "图片块无效，下标为 0"
     , testCase "支持时转发输入图片，纯文字模型在发送之前拒绝" do
         (fetch, calls) <- constantFetch (jsonReply (j "{\"output\":[{\"type\":\"image\",\"data\":\"BBBB\",\"mimeType\":\"image/png\"}]}"))
         let withImage = ImagesContext [UImage (ImageContent "AAAA" "image/png"), UText (TextContent "Make it blue" Nothing)]
@@ -523,7 +526,7 @@ piImageTests =
         readCalls calls >>= (@?= 1) . length
         rejected <- generateImagesWith piImageApi piImageModel {imgInput = [TextModality]} withImage (imagesWith (requestWith fetch))
         aiStopReason rejected @?= ResultError
-        assertContains (aiErrorMessage rejected) "does not support image input"
+        assertContains (aiErrorMessage rejected) "不支持图片输入"
         readCalls calls >>= (@?= 1) . length
     , testCase "信号已触发时报告 aborted" do
         signal <- abortedSignal
@@ -604,22 +607,25 @@ piDecisionTests =
             responseStatus response @?= 503
             lookup "retry-after" (responseHeaders response) @?= Just "7"
           other -> assertFailure ("onResponse 调用了 " <> show (length other) <> " 次")
-    , testCase "拒绝越界的概率与未知的选项" do
+    , testCase "拒绝无效或越界的概率及未知选项" do
         let run payload = do
               (fetch, _) <- constantFetch (jsonReply payload)
               classifyWith piDecisionApi piDecisionModel piDecisionContext (classifierWith (requestWith fetch))
         badChoice <- run (piDecisionAnswers "0.9" "invented" "{\"positive\":0.9,\"negative\":0.1}")
         crStopReason badChoice @?= ResultError
-        assertContains (crErrorMessage badChoice) "unknown choice \"invented\""
+        assertContains (crErrorMessage badChoice) "未知选项「invented」"
         badProbability <- run (piDecisionAnswers "1.5" "positive" "{\"positive\":0.9,\"negative\":0.1}")
         crStopReason badProbability @?= ResultError
-        assertContains (crErrorMessage badProbability) "out-of-range probability"
+        assertContains (crErrorMessage badProbability) "问题「approved」的概率超出范围：1.5"
+        nonNumeric <- run (piDecisionAnswers "0.9" "positive" "{\"positive\":\"N/A\",\"negative\":0.1}")
+        crStopReason nonNumeric @?= ResultError
+        assertContains (crErrorMessage nonNumeric) "问题「sentiment」中选项「positive」的概率无效"
         protoChoice <- run (piDecisionAnswers "0.9" "toString" "{\"positive\":0.9,\"negative\":0.1}")
         crStopReason protoChoice @?= ResultError
-        assertContains (crErrorMessage protoChoice) "unknown choice \"toString\""
+        assertContains (crErrorMessage protoChoice) "未知选项「toString」"
         unknownKey <- run (piDecisionAnswers "0.9" "positive" "{\"positive\":0.9,\"bogus\":0.1}")
         crStopReason unknownKey @?= ResultError
-        assertContains (crErrorMessage unknownKey) "unknown choice \"bogus\""
+        assertContains (crErrorMessage unknownKey) "未知选项「bogus」"
     , testCase "模型支持图片时转发图片，纯文字模型在发送之前拒绝" do
         (fetch, calls) <- constantFetch (jsonReply (piDecisionAnswers "0.9" "positive" "{\"positive\":0.9,\"negative\":0.1}"))
         let images = [ImageContent "AAAA" "image/png"]
@@ -634,7 +640,7 @@ piDecisionTests =
             ]
         rejected <- classifyWith piDecisionApi piDecisionModel withImages (classifierWith (requestWith fetch))
         crStopReason rejected @?= ResultError
-        assertContains (crErrorMessage rejected) "does not support image input"
+        assertContains (crErrorMessage rejected) "不支持图片输入"
         readCalls calls >>= (@?= 1) . length
     ]
 
@@ -747,13 +753,13 @@ typesafeTests =
         result <- classifyWith typesafeSystemOneApi jevModel {clfApi = CloudflareWorkersAISystemOne} typesafeContext (classifierWith (requestWith fetch))
         readCalls calls >>= (@?= 0) . length
         crStopReason result @?= ResultError
-        assertContains (crErrorMessage result) "Unsupported classifier API: cloudflare-workers-ai-system-one"
+        assertContains (crErrorMessage result) "不支持的分类 API：cloudflare-workers-ai-system-one"
     , testCase "纯文字模型在发送之前拒绝图片输入" do
         (fetch, calls) <- constantFetch (answersReply "")
         result <- classifyWith typesafeSystemOneApi jevModel typesafeContext {ccImages = [ImageContent "aW1hZ2U=" "image/png"]} (classifierWith (requestWith fetch))
         readCalls calls >>= (@?= 0) . length
         crStopReason result @?= ResultError
-        crErrorMessage result @?= Just "System One API does not support image input for jev-latest"
+        crErrorMessage result @?= Just "System One API 的模型「jev-latest」不支持图片输入"
     , testCase "图片以 assets 发给 TypeSafe，并带开启头" do
         (fetch, calls) <- constantFetch (answersReply "")
         let imageModel = jevModel {clfInput = [TextModality, ImageModality]}
@@ -776,7 +782,7 @@ typesafeTests =
         result <- classifyWith typesafeSystemOneApi jevModel {clfInput = [TextModality, ImageModality]} typesafeContext {ccImages = [ImageContent "d2VicA==" "image/webp"]} (classifierWith (requestWith fetch))
         readCalls calls >>= (@?= 0) . length
         crStopReason result @?= ResultError
-        crErrorMessage result @?= Just "System One API accepts PNG and JPEG images for jev-latest, got image/webp"
+        crErrorMessage result @?= Just "System One API 的模型「jev-latest」只接受 PNG 和 JPEG 图片，实际收到 image/webp"
     , testCase "图片以状态里的 image_url 部件发给 OpenRouter" do
         (fetch, calls) <- constantFetch (answersReply "")
         let model = jevModel {clfId = "typesafe/jev-1.14", clfProvider = "openrouter", clfBaseUrl = "https://openrouter.ai/api/v1", clfInput = [TextModality, ImageModality]}
@@ -841,7 +847,7 @@ typesafeTests =
         (fetch, _) <- recordingFetch (\call -> waitAborted (callSignal call) >> reply 200 [] "")
         result <- classifyWith typesafeSystemOneApi jevModel typesafeContext (classifierWith (requestWith fetch) {prTimeoutMs = Just 5, prMaxRetries = Just 0})
         crStopReason result @?= ResultError
-        crErrorMessage result @?= Just "Request timed out after 5ms"
+        crErrorMessage result @?= Just "请求在等待 5 毫秒后超时"
     , testCase "每次重试都有新的超时" do
         attempts <- newIORef (0 :: Int)
         (fetch, calls) <- recordingFetch $ \_ -> do
@@ -857,7 +863,7 @@ typesafeTests =
         result <- classifyWith typesafeSystemOneApi jevModel typesafeContext (classifierWith (requestWith fetch))
         crStopReason result @?= ResultError
         crAnswers result @?= []
-        assertContains (crErrorMessage result) "did not return an answer for category"
+        assertContains (crErrorMessage result) "未返回问题「category」的答案"
         ((\u -> (usageInput u, usageOutput u)) <$> crUsage result) @?= Just (10, 2)
     , testCase "忽略畸形的用量" do
         (fetch, _) <- constantFetch (answersReply ",\"usage\":{\"input_tokens\":\"many\",\"output_tokens\":3}")
@@ -982,7 +988,7 @@ cloudflareTests =
         result <- classifyWith cloudflareWorkersAISystemOneApi (cloudflareModel "@cf/cloudflare/clef-flash" 0.038 ImageInputImages) cloudflareContext {ccImages = replicate 5 pngImage} (cloudflareOptions fetch)
         readCalls calls >>= (@?= 0) . length
         crStopReason result @?= ResultError
-        crErrorMessage result @?= Just "Cloudflare Workers AI accepts at most 4 images for @cf/cloudflare/clef-flash, got 5"
+        crErrorMessage result @?= Just "Cloudflare Workers AI 的模型「@cf/cloudflare/clef-flash」最多接受 4 张图片，实际收到 5 张"
     , testGroup
         "图片以 System One 的 assets 发给"
         [ testCase (T.unpack modelId) do
@@ -1001,12 +1007,12 @@ cloudflareTests =
         (fetch, _) <- constantFetch (restResponse "Queued" "null")
         result <- classifyWith cloudflareWorkersAISystemOneApi cloudflareJev cloudflareContext (cloudflareOptions fetch)
         crStopReason result @?= ResultError
-        assertContains (crErrorMessage result) "run did not complete (state: Queued)"
+        assertContains (crErrorMessage result) "运行未完成（状态：Queued）"
     , testCase "报告 Cloudflare 信封里的错误" do
         (fetch, _) <- constantFetch (jsonReply (j "{\"success\":false,\"errors\":[{\"code\":5007,\"message\":\"No such model\"}],\"result\":null}"))
         result <- classifyWith cloudflareWorkersAISystemOneApi cloudflareJev cloudflareContext (cloudflareOptions fetch)
         crStopReason result @?= ResultError
-        assertContains (crErrorMessage result) "Cloudflare Workers AI error: No such model"
+        assertContains (crErrorMessage result) "Cloudflare Workers AI 错误：No such model"
     ]
 
 -- openai-decisions
@@ -1108,13 +1114,13 @@ openAIDecisionsTests =
         result <- classifyWith openAIDecisionsApi lunaModel decisionsContext {ccImages = replicate 129 decisionImage} (classifierWith (requestWith fetch))
         readCalls calls >>= (@?= 0) . length
         crStopReason result @?= ResultError
-        assertContains (crErrorMessage result) "at most 128 images, got 129"
+        assertContains (crErrorMessage result) "最多接受 128 张图片，实际收到 129 张"
     , testCase "问题被拒绝回答时结果失败，并保留已计费的用量" do
         (fetch, _) <- constantFetch (decisionsReply (take 2 decisionAnswers ++ [j "{\"type\":\"refusal\",\"name\":\"approved\"}"]) [("usage", decisionUsage)])
         result <- classifyWith openAIDecisionsApi lunaModel decisionsContext (classifierWith (requestWith fetch))
         crStopReason result @?= ResultError
         crAnswers result @?= []
-        crErrorMessage result @?= Just "OpenAI Decisions refused to answer approved"
+        crErrorMessage result @?= Just "OpenAI Decisions 拒绝回答问题「approved」"
         (usageInput <$> crUsage result) @?= Just 164
     , testCase "缺少或类型不符的答案变成分类错误" do
         (missingFetch, _) <- constantFetch (decisionsReply (take 2 decisionAnswers) [])
@@ -1122,9 +1128,9 @@ openAIDecisionsTests =
         (mistypedFetch, _) <- constantFetch (decisionsReply (take 2 decisionAnswers ++ [j "{\"type\":\"score\",\"name\":\"approved\"}"]) [])
         mistyped <- classifyWith openAIDecisionsApi lunaModel decisionsContext (classifierWith (requestWith mistypedFetch))
         crStopReason missing @?= ResultError
-        assertContains (crErrorMessage missing) "did not return an answer for approved"
+        assertContains (crErrorMessage missing) "未返回问题「approved」的答案"
         crStopReason mistyped @?= ResultError
-        assertContains (crErrorMessage mistyped) "did not return a predicate answer for approved"
+        assertContains (crErrorMessage mistyped) "未返回问题「approved」的是非题答案"
     , testCase "对原型敏感的问题 id 原样保留在答案里" do
         (fetch, _) <- constantFetch (decisionsReply [j "{\"type\":\"predicate\",\"name\":\"__proto__\",\"probability\":0.75}"] [])
         let context = ClassifierContext {ccState = KeyMap.empty, ccImages = [], ccQuestions = [("__proto__", BoolQuestion "Is this true?" ("Yes", "No"))]}
@@ -1137,7 +1143,8 @@ openAIDecisionsTests =
         result <- classifyWith openAIDecisionsApi lunaModel decisionsContext (classifierWith (requestWith fetch))
         readCalls calls >>= (@?= 1) . length
         crStopReason result @?= ResultError
-        assertContains (crErrorMessage result) "OpenAI Decisions error (504): the request timed out at the gateway"
+        assertContains (crErrorMessage result) "OpenAI Decisions API 错误 (504): 请求在网关超时"
+        assertContains (crErrorMessage result) "约 60 万词元以上"
         (not (maybe False ("<html>" `T.isInfixOf`) (crErrorMessage result))) @? "消息里不该有 HTML"
     , testCase "其他服务器错误照常重试" do
         attempts <- newIORef (0 :: Int)
@@ -1151,15 +1158,15 @@ openAIDecisionsTests =
         (fetch, _) <- constantFetch (jsonReplyWith 400 (j "{\"error\":{\"message\":\"Decision input exceeds the token limit.\",\"type\":\"invalid_request_error\"}}"))
         result <- classifyWith openAIDecisionsApi lunaModel decisionsContext (classifierWith (requestWith fetch) {prMaxRetries = Just 0})
         crStopReason result @?= ResultError
-        assertContains (crErrorMessage result) "OpenAI Decisions error (400)"
+        assertContains (crErrorMessage result) "OpenAI Decisions API 错误 (400): "
         assertContains (crErrorMessage result) "Decision input exceeds the token limit."
     , testCase "拒绝其他分类 API 的模型与缺少的 API 密钥" do
         (fetch, calls) <- constantFetch (decisionsReply decisionAnswers [])
         otherApi <- classifyWith openAIDecisionsApi lunaModel {clfApi = TypesafeSystemOne} decisionsContext (classifierWith (requestWith fetch))
         noKey <- classifyWith openAIDecisionsApi lunaModel decisionsContext (classifierWith (requestWith fetch) {prApiKey = Nothing})
         readCalls calls >>= (@?= 0) . length
-        assertContains (crErrorMessage otherApi) "Unsupported classifier API: typesafe-system-one"
-        assertContains (crErrorMessage noKey) "No API key for provider: openai"
+        assertContains (crErrorMessage otherApi) "不支持的分类 API：typesafe-system-one"
+        assertContains (crErrorMessage noKey) "未设置 API 密钥，提供商：openai"
     ]
 
 -- llama-cpp-classify
@@ -1357,7 +1364,7 @@ llamaCppTests =
         (fetch, calls) <- serverFetch defaultServer
         result <- classifyWith llamaCppClassifyApi (llamaModel "llama-3") llamaContext (llamaOptions fetch) {classifierTemperature = Just 0}
         crStopReason result @?= ResultError
-        assertContains (crErrorMessage result) "Temperature must be a positive number, got 0"
+        assertContains (crErrorMessage result) "温度必须是有限正数，实际为 0"
         readCalls calls >>= (@?= 0) . length
     , testCase "标签缺席时用更深的读数重试，仍然没有时报错而不编造零" do
         (deep, deepCalls) <- serverFetch defaultServer {serverNext = \_ depth -> if depth < 4096 then [("A", -0.1)] else [("A", -0.1), ("B", -9)]}
@@ -1368,7 +1375,7 @@ llamaCppTests =
         failed <- classifyWith llamaCppClassifyApi (llamaModel "llama-5") pickContext (llamaOptions never)
         crStopReason failed @?= ResultError
         crAnswers failed @?= []
-        assertContains (crErrorMessage failed) "did not rank labels B for pick within the top 32768 tokens"
+        assertContains (crErrorMessage failed) "为问题「pick」返回的前 32768 个词元中没有标签：B"
         completionDepths <$> readCalls neverCalls >>= (@?= [A.Number 256, A.Number 4096, A.Number 32768])
     , testCase "关上模板留着的推理块" do
         (fetch, calls) <- serverFetch defaultServer {serverTemplate = Just (const "<|assistant|>\n<think>")}
@@ -1386,7 +1393,7 @@ llamaCppTests =
         (split, _) <- serverFetch defaultServer
         result <- classifyWith llamaCppClassifyApi (llamaModel "llama-8") pickContext {ccQuestions = [("ok", BoolQuestion "OK?" ("", ""))]} (llamaOptions split)
         crStopReason result @?= ResultError
-        assertContains (crErrorMessage result) "Label \"Yes\" is not a single token for qwen"
+        assertContains (crErrorMessage result) "标签「Yes」在模型「qwen」中不是单个词元"
     , testCase "标签词元按服务器与模型缓存" do
         (fetch, calls) <- serverFetch defaultServer
         let model = llamaModel "llama-9"
@@ -1400,8 +1407,8 @@ llamaCppTests =
         (fetch, calls) <- serverFetch defaultServer
         tooMany <- classifyWith llamaCppClassifyApi (llamaModel "llama-10") pickContext {ccQuestions = [("pick", ChoiceQuestion "Pick" [("option" <> T.pack (show index), "") | index <- [0 :: Int .. 62]])]} (llamaOptions fetch)
         tooFew <- classifyWith llamaCppClassifyApi (llamaModel "llama-11") pickContext {ccQuestions = [("rate", ScoreQuestion "Rate" ["only"])]} (llamaOptions fetch)
-        assertContains (crErrorMessage tooMany) "A choice question needs 2 to 62 options, got 63"
-        assertContains (crErrorMessage tooFew) "A score question needs 2 to 10 levels, got 1"
+        assertContains (crErrorMessage tooMany) "选择题须有 2 至 62 个选项，实际有 63 个"
+        assertContains (crErrorMessage tooFew) "评分题须有 2 至 10 个级别，实际有 1 个"
         readCalls calls >>= (@?= 0) . length
     , testCase "补全请求的请求体与响应经过请求钩子" do
         (fetch, calls) <- serverFetch defaultServer
@@ -1440,16 +1447,17 @@ llamaCppTests =
         (failingFetch, _) <- constantFetch (reply 400 [] "{\"error\":{\"message\":\"context overflow\"}}")
         failing <- classifyWith llamaCppClassifyApi (llamaModel "llama-14") llamaContext (llamaOptions failingFetch) {classifierBase = defaultRequestOptions {prFetch = Just failingFetch, prMaxRetries = Just 0}}
         crStopReason failing @?= ResultError
-        assertContains (crErrorMessage failing) "llama.cpp error (400)"
+        assertContains (crErrorMessage failing) "llama.cpp API 错误 (400): "
         assertContains (crErrorMessage failing) "context overflow"
         signal <- abortedSignal
         (abortingFetch, _) <- recordingFetch (\call -> throwIfAborted (callSignal call) >> jsonReply (A.object []))
         aborted <- classifyWith llamaCppClassifyApi (llamaModel "llama-15") llamaContext (classifierWith defaultRequestOptions {prFetch = Just abortingFetch, prSignal = Just signal})
         crStopReason aborted @?= ResultAborted
+        crErrorMessage aborted @?= Just "请求已取消"
     , testCase "拒绝其他分类 API 的模型" do
         (fetch, calls) <- serverFetch defaultServer
         result <- classifyWith llamaCppClassifyApi (llamaModel "llama-16") {clfApi = TypesafeSystemOne} llamaContext (llamaOptions fetch)
-        assertContains (crErrorMessage result) "Unsupported classifier API: typesafe-system-one"
+        assertContains (crErrorMessage result) "不支持的分类 API：typesafe-system-one"
         readCalls calls >>= (@?= 0) . length
     , testCase "从 OpenAI 兼容的 baseUrl 推出服务器根" do
         llamaServerRoot "http://127.0.0.1:9931/v1/" @?= "http://127.0.0.1:9931"
@@ -1550,7 +1558,7 @@ classifierModelsTests =
         result <- classify models classifier classifierContext {ccImages = [ImageContent "aW1hZ2U=" "image/png"]} keyedRequest
         withoutImages <- classify models classifier classifierContext keyedRequest
         crStopReason result @?= ResultError
-        crErrorMessage result @?= Just "Model test/text-only does not accept image input"
+        crErrorMessage result @?= Just "模型「test/text-only」不接受图像输入"
         crStopReason withoutImages @?= ResultStop
         readIORef count >>= (@?= 1)
     ]

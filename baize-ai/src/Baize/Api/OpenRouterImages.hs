@@ -33,7 +33,7 @@ generateOpenRouterImagesEndpoint model context options =
 -- 请求体：文字块连成提示，图片块作为 input_references。
 buildParams :: ImageModel -> ImagesContext -> ImagesOptions -> Either Text JsonValue
 buildParams model context options
-  | T.null prompt = Left "Image generation request requires a text prompt"
+  | T.null prompt = Left "图像生成请求需要文字提示"
   | otherwise =
       Right . A.Object . objectFromList $
         [ ("model", A.String (imgId model))
@@ -58,7 +58,7 @@ buildParams model context options
 -- 解析响应：用量、错误、内联的 base64 图片。
 parseResponse :: ImageModel -> JsonValue -> AssistantImages -> AssistantImages
 parseResponse model body output0 = case jsonValueObject body of
-  Nothing -> failImageResult output0 "Provider returned an unexpected response"
+  Nothing -> failImageResult output0 "提供商返回了意外的响应"
   Just object ->
     let output = output0 {aiUsage = parseOpenRouterImageUsage model True (jsonLookup "usage" object)}
      in case parseOpenRouterError (jsonLookup "error" object) of
@@ -66,9 +66,9 @@ parseResponse model body output0 = case jsonValueObject body of
           Nothing -> case jsonLookup "data" object >>= jsonList of
             Just items@(_ : _) -> case collect items of
               Left message -> failImageResult output message
-              Right [] -> failImageResult output "Provider returned no inline image data"
+              Right [] -> failImageResult output "提供商未返回内联图片数据"
               Right images -> output {aiOutput = map UImage images}
-            _ -> failImageResult output "Provider returned no images"
+            _ -> failImageResult output "提供商未返回图片"
   where
     collect = fmap catMaybes . traverse item
     item value = case jsonValueObject value of
@@ -80,5 +80,5 @@ parseResponse model body output0 = case jsonValueObject body of
             -- media_type 缺席时 OpenRouter 也不知道格式，猜一个会标错图片。
             case T.strip <$> (jsonLookup "media_type" object >>= jsonText) of
               Just mimeType | not (T.null mimeType) -> Right (Just ImageContent {icData = encoded, icMimeType = mimeType})
-              _ -> Left "Provider returned an image without a media type"
+              _ -> Left "提供商返回的图片缺少媒体类型"
         _ -> Right Nothing

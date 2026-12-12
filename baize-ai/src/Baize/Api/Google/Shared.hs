@@ -110,7 +110,7 @@ resolveGoogleThinkingLevel model level = case T.toLower resolved of
   "xhigh" -> Right ResolvedXhigh
   _ ->
     Left
-      ( "Unsupported Google thinking level mapping for "
+      ( "不支持此 Google 思考强度映射："
           <> modelProviderOf model
           <> "/"
           <> modelIdOf model
@@ -600,11 +600,11 @@ resolveGoogleFunctionCallingMode tools toolChoice supportsStrictMode = do
 
 -- | 提示被拦截、响应里没有候选时的错误消息。参数是提供商名（"Google"、"Google Vertex"）与 promptFeedback。
 formatGooglePromptBlockError :: Text -> JsonObject -> Text
-formatGooglePromptBlockError providerName feedback = T.intercalate ". " (blocked : message ++ ratings)
+formatGooglePromptBlockError providerName feedback = T.intercalate "\n" (blocked : message ++ ratings)
   where
     field name = jsonLookup name feedback >>= jsonText
     nonEmpty = mfilter' (not . T.null)
-    blocked = providerName <> " prompt blocked: " <> fromMaybe "unknown reason" (nonEmpty (field "blockReason"))
+    blocked = providerName <> " 拦截了提示，原因：" <> fromMaybe "未知" (nonEmpty (field "blockReason"))
     message = maybe [] pure (nonEmpty (field "blockReasonMessage"))
     ratingTexts =
       [ category <> maybe "" (\probability -> " (" <> probability <> ")") (nonEmpty (jsonLookup "probability" rating >>= jsonText))
@@ -613,7 +613,7 @@ formatGooglePromptBlockError providerName feedback = T.intercalate ". " (blocked
       ]
     ratings
       | null ratingTexts = []
-      | otherwise = ["Safety rating" <> (if length ratingTexts == 1 then "" else "s") <> ": " <> T.intercalate ", " ratingTexts]
+      | otherwise = ["安全评级：" <> T.intercalate "、" ratingTexts]
     mfilter' p value = case value of
       Just x | p x -> Just x
       _ -> Nothing
@@ -625,7 +625,7 @@ mapStopReason reason
   -- CONTINUATION：单次请求的词元上限在生成完成之前到达；白泽不用续接令牌继续。
   | reason `elem` ["MAX_TOKENS", "CONTINUATION"] = Right StopLength
   | reason `elem` errorReasons = Right StopError
-  | otherwise = Left ("Unhandled stop reason: " <> reason)
+  | otherwise = Left ("无法处理的停止原因：" <> reason)
   where
     errorReasons =
       [ "BLOCKLIST"

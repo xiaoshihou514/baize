@@ -27,12 +27,12 @@ label = "Pi Decision"
 -- | 分类的实现。
 piDecisionApi :: ClassifierApi'
 piDecisionApi = ClassifierApi' $ \model context options ->
-  runClassifier model options (formatOperationError (Just (label <> " error"))) $ \record -> do
+  runClassifier model options (formatOperationError (Just (label <> " API 错误"))) $ \record -> do
     when (clfApi model /= PiDecision) $
-      failWith ("Unsupported classifier API: " <> classifierApiText (clfApi model))
+      failWith ("不支持的分类 API：" <> classifierApiText (clfApi model))
     let images = ccImages context
     when (not (null images) && ImageModality `notElem` clfInput model) $
-      failWith (label <> " model " <> clfId model <> " does not support image input")
+      failWith (label <> " 模型「" <> clfId model <> "」不支持图片输入")
     let requestBody =
           A.Object . objectFromList $
             [ ( "context"
@@ -45,7 +45,7 @@ piDecisionApi = ClassifierApi' $ \model context options ->
             ]
               ++ [("options", A.object [("sessionId", A.String sessionId)]) | Just sessionId <- [classifierSessionId options]]
     body <- postClassifierRequest label (endpointUrl (clfBaseUrl model) "decision") model requestBody options []
-    object <- maybe (failWith (label <> " returned an unexpected response")) pure (jsonValueObject body)
+    object <- maybe (failWith (label <> " 返回了意外的响应")) pure (jsonValueObject body)
     case jsonLookup "responseId" object >>= jsonText of
       Just responseId | not (T.null responseId) -> record (\r -> r {crResponseId = Just responseId})
       _ -> pure ()
@@ -56,49 +56,50 @@ piDecisionApi = ClassifierApi' $ \model context options ->
 requiredUnitInterval :: Maybe JsonValue -> Text -> IO Double
 requiredUnitInterval value field = do
   number <- requiredNumber label value field
-  when (number < 0 || number > 1) $ failWith (label <> " returned out-of-range " <> field <> ": " <> jsNumberText number)
+  when (number < 0 || number > 1) $ failWith (label <> " 返回的" <> field <> "超出范围：" <> jsNumberText number)
   pure number
 
 -- 选择题的各选项概率：键必须是问题的选项。
 parseProbabilities :: Maybe JsonValue -> Text -> [(Text, Text)] -> IO [(Text, Double)]
 parseProbabilities value questionId criteria = case value >>= jsonValueObject of
-  Nothing -> failWith (label <> " returned invalid probabilities for " <> questionId)
+  Nothing -> failWith (label <> " 为问题「" <> questionId <> "」返回的选项概率无效")
   Just object -> forM (jsonMembers object) $ \(choice, probability) -> do
     unless (choice `elem` map fst criteria) $
-      failWith (label <> " returned unknown choice \"" <> choice <> "\" in probabilities for " <> questionId)
-    (choice,) <$> requiredUnitInterval (Just probability) ("probability for " <> questionId <> "." <> choice)
+      failWith (label <> " 为问题「" <> questionId <> "」返回的选项概率中包含未知选项「" <> choice <> "」")
+    (choice,) <$> requiredUnitInterval (Just probability) ("问题「" <> questionId <> "」中选项「" <> choice <> "」的概率")
 
 -- 一个答案，按问题的类型校验范围。
 parseAnswer :: Text -> ClassifierQuestion -> Maybe JsonValue -> IO ClassifierAnswer
 parseAnswer questionId question raw = do
-  answer <- maybe (failWith (label <> " returned an invalid answer for " <> questionId)) pure (raw >>= jsonValueObject)
+  let questionText = "问题「" <> questionId <> "」"
+  answer <- maybe (failWith (label <> " 返回的" <> questionText <> "的答案无效")) pure (raw >>= jsonValueObject)
   let field name = jsonLookup name answer
       answerType = field "type" >>= jsonText
   case question of
     ChoiceQuestion _ criteria -> case (answerType, field "choice" >>= jsonText) of
       (Just "choice", Just choice) -> do
         unless (choice `elem` map fst criteria) $
-          failWith (label <> " returned unknown choice \"" <> choice <> "\" for " <> questionId)
+          failWith (label <> " 为" <> questionText <> "返回了未知选项「" <> choice <> "」")
         ChoiceAnswer choice
           <$> parseProbabilities (field "probabilities") questionId criteria
-          <*> requiredUnitInterval (field "confidence") ("confidence for " <> questionId)
-      _ -> failWith (label <> " did not return a choice answer for " <> questionId)
+          <*> requiredUnitInterval (field "confidence") (questionText <> "的置信度")
+      _ -> failWith (label <> " 未返回" <> questionText <> "的选择题答案")
     ScoreQuestion _ levels -> do
-      when (answerType /= Just "score") $ failWith (label <> " did not return a score answer for " <> questionId)
-      score <- requiredNumber label (field "score") ("score for " <> questionId)
+      when (answerType /= Just "score") $ failWith (label <> " 未返回" <> questionText <> "的评分题答案")
+      score <- requiredNumber label (field "score") (questionText <> "的分数")
       let maxScore = fromIntegral (max 0 (length levels - 1))
       when (score < 0 || score > maxScore) $
-        failWith (label <> " returned out-of-range score for " <> questionId <> ": " <> jsNumberText score)
-      ScoreAnswer score <$> requiredUnitInterval (field "confidence") ("confidence for " <> questionId)
+        failWith (label <> " 返回的" <> questionText <> "的分数超出范围：" <> jsNumberText score)
+      ScoreAnswer score <$> requiredUnitInterval (field "confidence") (questionText <> "的置信度")
     BoolQuestion {} -> do
-      when (answerType /= Just "bool") $ failWith (label <> " did not return a bool answer for " <> questionId)
-      BoolAnswer <$> requiredUnitInterval (field "probability") ("probability for " <> questionId)
+      when (answerType /= Just "bool") $ failWith (label <> " 未返回" <> questionText <> "的是非题答案")
+      BoolAnswer <$> requiredUnitInterval (field "probability") (questionText <> "的概率")
 
 -- 每个问题都要有答案。
 parseAnswers :: Maybe JsonValue -> ClassifierContext -> IO [(Text, ClassifierAnswer)]
 parseAnswers value context = case value >>= jsonValueObject of
-  Nothing -> failWith (label <> " returned an unexpected response")
+  Nothing -> failWith (label <> " 返回了意外的响应")
   Just answers -> forM (ccQuestions context) $ \(questionId, question) ->
     case jsonLookup questionId answers of
-      Nothing -> failWith (label <> " did not return an answer for " <> questionId)
+      Nothing -> failWith (label <> " 未返回问题「" <> questionId <> "」的答案")
       Just answer -> (questionId,) <$> parseAnswer questionId question (Just answer)

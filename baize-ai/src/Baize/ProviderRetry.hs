@@ -61,11 +61,11 @@ data RetryDelayTooLong = RetryDelayTooLong
 
 instance Exception RetryDelayTooLong where
   displayException e =
-    "Server requested "
+    "服务端要求等待 "
       <> show (ceilingSeconds (requestedDelayMs e))
-      <> "s retry delay (max: "
+      <> " 秒后重试（重试延迟上限为 "
       <> show (ceilingSeconds (allowedDelayMs e))
-      <> "s). "
+      <> " 秒）。"
       <> T.unpack (providerMessage e)
     where
       ceilingSeconds :: Int -> Int

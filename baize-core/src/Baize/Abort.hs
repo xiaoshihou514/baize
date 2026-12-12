@@ -44,7 +44,7 @@ instance Show Aborted where
   show (Aborted (Just e)) = "Aborted (" ++ displayException e ++ ")"
 
 instance Exception Aborted where
-  displayException (Aborted Nothing) = "The operation was aborted"
+  displayException (Aborted Nothing) = "操作已取消"
   displayException (Aborted (Just e)) = displayException e
 
 -- | 超时信号的原因。
@@ -53,7 +53,7 @@ data TimedOut = TimedOut !Int
   deriving (Show)
 
 instance Exception TimedOut where
-  displayException (TimedOut milliseconds) = "Timed out after " ++ show milliseconds ++ " ms"
+  displayException (TimedOut milliseconds) = "操作在等待 " ++ show milliseconds ++ " 毫秒后超时"
 
 -- 内部状态：是否已触发、下一个处理器编号，以及尚未通知的处理器。
 data AbortState = AbortState

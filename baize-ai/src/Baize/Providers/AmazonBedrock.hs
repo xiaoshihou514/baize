@@ -67,7 +67,7 @@ bedrockAuth =
             | method == "credential-chain" -> do
                 _ <- prompt (PromptText "Configure AWS credentials, then press Enter to continue" Nothing)
                 pure ApiKeyCredential {akKey = Nothing, akEnv = Nothing}
-            | otherwise -> failWith ("Unknown Amazon Bedrock auth method: " <> method)
+            | otherwise -> failWith ("未知的 Amazon Bedrock 认证方式：" <> method)
     resolve input = do
       let signal = inputSignal input
           credential = inputCredential input

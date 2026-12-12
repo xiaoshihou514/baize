@@ -188,7 +188,7 @@ requestJson label model options signal method url headers body = do
   bytes <- readBody response
   case A.eitherDecodeStrict bytes of
     Right value -> pure value
-    Left err -> failWith (label <> " returned invalid JSON: " <> T.pack err)
+    Left err -> failWith (label <> " 返回了无效的 JSON：" <> T.pack err)
 
 -- | 『postJsonRequest』的附加设置。
 data PostJsonOptions = PostJsonOptions
@@ -212,7 +212,7 @@ postJsonRequest ::
 postJsonRequest label url model payload0 options extra = do
   apiKey <- case prApiKey options of
     Just key | not (T.null key) -> pure key
-    _ -> failWith ("No API key for provider: " <> modelInfoProvider model)
+    _ -> failWith ("未设置 API 密钥，提供商：" <> modelInfoProvider model)
   payload <- case prOnPayload options of
     Nothing -> pure payload0
     Just hook -> maybe payload0 id <$> hook payload0 (toAnyModel model)

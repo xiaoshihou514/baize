@@ -201,7 +201,7 @@ buildToolResultText text hasImages supportsImages isError
   | otherwise = errorPrefix <> "(no tool output)"
   where
     trimmed = T.strip text
-    errorPrefix = if isError then "[tool error] " else ""
+    errorPrefix = if isError then "[工具错误] " else ""
 
 -- | 把 SDK 形式的请求体改写成线上的蛇形字段：顶层选项、消息里的工具调用字段、内容块的 URL 字段，
 -- 以及 response_format 里的 json_schema 与 schema。没有出现的字段不动。

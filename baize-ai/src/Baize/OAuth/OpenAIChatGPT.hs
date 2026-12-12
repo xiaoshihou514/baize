@@ -84,24 +84,24 @@ data AuthorizationResult = AuthorizationResult Text Text
 
 authorizationResultFromCallback :: [(Text, Text)] -> Text -> Either Text AuthorizationResult
 authorizationResultFromCallback params expectedState = do
-  code <- maybe (Left "Missing authorization code") Right (presentText (lookup "code" params))
-  state <- maybe (Left "Missing OAuth state") Right (presentText (lookup "state" params))
-  when (state /= expectedState) (Left "OAuth state mismatch")
+  code <- maybe (Left "缺少授权码") Right (presentText (lookup "code" params))
+  state <- maybe (Left "缺少 OAuth 状态参数 state") Right (presentText (lookup "state" params))
+  when (state /= expectedState) (Left "OAuth 状态参数 state 不匹配")
   issued <-
     maybe
-      (Left "OpenAI OAuth registration callback did not contain an issued client ID")
+      (Left "OpenAI OAuth 注册回调缺少已签发的客户端标识 client_id")
       Right
       (presentText (T.strip <$> lookup "client_id" params))
   pure (AuthorizationResult code issued)
 
 authorizationResultFromManualInput :: Text -> Text -> Either Text AuthorizationResult
 authorizationResultFromManualInput input expectedState = do
-  url <- maybe (Left "Paste the full callback URL from the browser") Right (parseUrl (T.strip input))
-  expected <- maybe (Left "Invalid redirect URI") Right (parseUrl redirectUri)
+  url <- maybe (Left "请粘贴浏览器中的完整回调网址") Right (parseUrl (T.strip input))
+  expected <- maybe (Left "重定向地址无效") Right (parseUrl redirectUri)
   when (urlOrigin url /= urlOrigin expected || urlPath url /= urlPath expected) $
-    Left ("The pasted callback URL must start with " <> redirectUri)
+    Left ("粘贴的回调网址必须以此开头：" <> redirectUri)
   case presentText (urlQueryParam "error" url) of
-    Just err -> Left ("ChatGPT authorization failed: " <> err)
+    Just err -> Left ("ChatGPT 授权失败：" <> err)
     Nothing -> authorizationResultFromCallback (urlSearchParams url) expectedState
 
 htmlPage :: Int -> Text -> LoopbackPage
@@ -113,10 +113,10 @@ startChatGPTCallbackServer host expectedState = do
   result <- newEmptyTMVarIO
   let settle value = atomically (void (tryPutTMVar result value))
       respondTo request respond
-        | loopbackPath request /= callbackPath = respond (htmlPage 404 (oauthErrorHtml "Callback route not found." Nothing))
+        | loopbackPath request /= callbackPath = respond (htmlPage 404 (oauthErrorHtml "未找到回调路径。" Nothing))
         | Just err <- presentText (lookup "error" (loopbackQuery request)) = do
-            respond (htmlPage 400 (oauthErrorHtml "ChatGPT was not connected." (Just ("Error: " <> err))))
-            settle (Left ("ChatGPT authorization failed: " <> err))
+            respond (htmlPage 400 (oauthErrorHtml "未能连接 ChatGPT。" (Just ("错误：" <> err))))
+            settle (Left ("ChatGPT 授权失败：" <> err))
         | otherwise = case authorizationResultFromCallback (loopbackQuery request) expectedState of
             Left message -> respond (htmlPage 400 (oauthErrorHtml message Nothing))
             Right authorization -> do
@@ -132,29 +132,29 @@ requestToken runtime body signal = do
   unless (responseOk response) $ do
     let text = responseText response
     failWith
-      ( "OpenAI OAuth token request failed ("
+      ( "OpenAI OAuth 令牌请求失败（HTTP "
           <> T.pack (show (oauthStatus response))
-          <> "): "
+          <> "）："
           <> (if T.null text then oauthStatusText response else text)
       )
   case A.eitherDecodeStrict (oauthBody response) of
     Left err -> failWith (T.pack err)
     Right (A.Object object) -> pure object
-    Right _ -> failWith "OpenAI OAuth token response must be an object"
+    Right _ -> failWith "OpenAI OAuth 令牌响应必须是 JSON 对象"
 
 requireTokenString :: JsonObject -> Text -> IO Text
 requireTokenString token field = case stringField field token of
   Just value | not (T.null (T.strip value)) -> pure value
-  _ -> failWith ("OpenAI OAuth token response has invalid " <> field)
+  _ -> failWith ("OpenAI OAuth 令牌响应中的 " <> field <> " 字段无效")
 
 credentialFromTokenResponse :: OAuthRuntime -> JsonObject -> Text -> IO OAuthCredential
 credentialFromTokenResponse runtime token issuedClientId = do
   access <- requireTokenString token "access_token"
   refresh <- requireTokenString token "refresh_token"
   grantedScope <- requireTokenString token "scope"
-  expiresIn <- maybe (failWith "OpenAI OAuth token response has invalid expires_in") pure (positiveNumberField "expires_in" token)
+  expiresIn <- maybe (failWith "OpenAI OAuth 令牌响应中的 expires_in 字段无效") pure (positiveNumberField "expires_in" token)
   let scopes = T.words grantedScope
-  unless (directTokenScope `elem` scopes) (failWith ("OpenAI OAuth grant did not include " <> directTokenScope))
+  unless (directTokenScope `elem` scopes) (failWith ("OpenAI OAuth 未授予以下权限：" <> directTokenScope))
   now <- runtimeNow runtime
   pure
     OAuthCredential
@@ -180,14 +180,14 @@ exchangeAuthorizationCode runtime code verifier issuedClientId signal = do
   -- pi 不用 ID 令牌识别用户或读取资料；保留存在性检查，作为令牌响应约定的一部分。
   case stringField "id_token" token of
     Just idToken | not (T.null (T.strip idToken)) -> pure ()
-    _ -> failWith "OpenAI OAuth token response did not contain an ID token"
+    _ -> failWith "OpenAI OAuth 令牌响应缺少身份令牌 id_token"
   credentialFromTokenResponse runtime token issuedClientId
 
 refreshAccessToken :: OAuthRuntime -> OAuthCredential -> AbortSignal -> IO OAuthCredential
 refreshAccessToken runtime credential signal = do
   issuedClientId <- case stringField "clientId" (oaExtra credential) of
     Just value | not (T.null (T.strip value)) -> pure value
-    _ -> failWith "Stored OpenAI OAuth credential does not contain an issued client ID; reconnect ChatGPT"
+    _ -> failWith "已保存的 OpenAI OAuth 凭据缺少已签发的客户端标识，请重新连接 ChatGPT"
   token <-
     requestToken
       runtime
@@ -203,7 +203,7 @@ refreshAccessToken runtime credential signal = do
 agentHostId :: Maybe Text -> Either Text Text
 agentHostId = \case
   Just deviceId | isUuid deviceId -> Right ("urn:uuid:" <> T.toLower deviceId)
-  _ -> Left "Sign in with ChatGPT requires a device ID (UUID) for this installation"
+  _ -> Left "登录 ChatGPT 需要当前安装的设备标识（UUID）"
   where
     isUuid value =
       map T.length (T.splitOn "-" value) == [8, 4, 4, 4, 12] && T.all (\c -> c == '-' || isHexDigit c) value
@@ -223,9 +223,9 @@ loginOpenAIChatGPT runtime interaction options = do
       if isAlreadyInUseError e
         then
           failWith
-            ( "Port "
+            ( "端口 "
                 <> T.pack (show callbackPort)
-                <> " is in use, probably by an unfinished login in another pi session or by the Codex CLI. Cancel that login and try again."
+                <> " 已被占用，可能是另一会话中的登录尚未完成，也可能是 Codex 命令行工具正在使用该端口。请取消占用端口的登录后重试。"
             )
         else throwIO e
   let signal = providerSignal interaction
@@ -264,5 +264,5 @@ loginOpenAIChatGPT runtime interaction options = do
     `finally` do
       abort (controllerSignal manualAbort)
       -- 关闭服务器时一并断开所有连接：浏览器可能留着从未发出请求的空闲连接，
-      -- 同一端口上后来的登录的回调会落到它上面并以 "OAuth state mismatch" 失败。
+      -- 同一端口上后来的登录的回调会落到它上面，因状态参数 state 不匹配而失败。
       loopbackClose server

@@ -180,7 +180,7 @@ resolveRegion ambient env config = case ccRegion config of
   Just region -> pure region
   Nothing -> do
     settings <- loadProfile ambient env (profileName config)
-    maybe (failWith "Region is missing") pure (nonEmpty (Map.lookup "region" settings))
+    maybe (failWith "未设置区域") pure (nonEmpty (Map.lookup "region" settings))
 
 profileName :: ClientConfig -> Text
 profileName config = maybe "default" id (ccProfile config)
@@ -246,7 +246,7 @@ resolveCredentials ambient env fetch signal config = case ccCredentials config o
       _
         | Just command <- setting "credential_process" -> processCredentials name command
         | Just feature <- unsupportedFeature setting ->
-            failWith ("Profile " <> name <> " uses " <> feature <> ", which the Amazon Bedrock adapter cannot resolve; export AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY/AWS_SESSION_TOKEN or use a Bedrock API key instead")
+            failWith ("配置档案「" <> name <> "」使用了 " <> feature <> "，Amazon Bedrock 适配器无法从中获取凭据；请设置 AWS_ACCESS_KEY_ID、AWS_SECRET_ACCESS_KEY 和 AWS_SESSION_TOKEN，或改用 Bedrock API 密钥")
         | otherwise -> containerCredentials ambient env fetch signal
   where
     unsupportedFeature setting
@@ -261,13 +261,13 @@ processCredentials name command = do
   (exitCode, out, err) <- readCreateProcessWithExitCode (shell (T.unpack command)) ""
   case exitCode of
     ExitFailure code ->
-      failWith ("Profile " <> name <> " credential_process exited with code " <> T.pack (show code) <> ": " <> T.strip (T.pack err))
-    ExitSuccess -> case parseJsonWithRepair (T.pack out) >>= maybe (Left "not an object") Right . jsonValueObject of
+      failWith ("配置档案「" <> name <> "」的 credential_process 退出，退出码为 " <> T.pack (show code) <> "：" <> T.strip (T.pack err))
+    ExitSuccess -> case parseJsonWithRepair (T.pack out) >>= maybe (Left "不是对象") Right . jsonValueObject of
       Right object
         | Just keyId <- jsonLookup "AccessKeyId" object >>= jsonText
         , Just secret <- jsonLookup "SecretAccessKey" object >>= jsonText ->
             pure (AwsCredentials keyId secret (jsonLookup "SessionToken" object >>= jsonText))
-      _ -> failWith ("Profile " <> name <> " credential_process returned invalid JSON.")
+      _ -> failWith ("配置档案「" <> name <> "」的 credential_process 返回了无效的 JSON")
 
 -- 容器凭据端点；没有配置时默认凭据链到此为止。
 containerCredentials :: AmbientEnv -> Maybe ProviderEnv -> Fetch -> AbortSignal -> IO AwsCredentials
@@ -280,7 +280,7 @@ containerCredentials ambient env fetch signal = do
     Just path -> Just . T.strip <$> TIO.readFile (T.unpack path)
     Nothing -> pure Nothing
   case (("http://169.254.170.2" <>) <$> relative) <|> full of
-    Nothing -> failWith "Could not load credentials from any providers"
+    Nothing -> failWith "无法从任何凭据来源加载凭据"
     Just url -> do
       response <-
         runFetch
@@ -293,10 +293,10 @@ containerCredentials ambient env fetch signal = do
             , requestSignal = signal
             }
       body <- readBodyText response
-      case parseJsonWithRepair body >>= maybe (Left "not an object") Right . jsonValueObject of
+      case parseJsonWithRepair body >>= maybe (Left "不是对象") Right . jsonValueObject of
         Right object
           | responseStatusCode response == 200
           , Just keyId <- jsonLookup "AccessKeyId" object >>= jsonText
           , Just secret <- jsonLookup "SecretAccessKey" object >>= jsonText ->
               pure (AwsCredentials keyId secret (jsonLookup "Token" object >>= jsonText))
-        _ -> failWith ("Failed to load container credentials from " <> url <> " (" <> T.pack (show (responseStatusCode response)) <> ")")
+        _ -> failWith ("无法从 " <> url <> " 加载容器凭据（HTTP " <> T.pack (show (responseStatusCode response)) <> "）")

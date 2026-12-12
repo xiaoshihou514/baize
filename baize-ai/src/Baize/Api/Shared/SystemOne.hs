@@ -66,18 +66,19 @@ maxDataUrlImages = 4
 -- 各概率：对象的每个值都必须是有限数字。
 probabilities :: Text -> Maybe JsonValue -> Text -> IO [(Text, Double)]
 probabilities label value questionId = case value >>= jsonValueObject of
-  Nothing -> failWith (label <> " returned invalid probabilities for " <> questionId)
+  Nothing -> failWith (label <> " 为问题「" <> questionId <> "」返回的选项概率无效")
   Just object ->
     forM (jsonMembers object) $ \(key, probability) ->
-      (key,) <$> requiredNumber label (Just probability) ("probability for " <> questionId <> "." <> key)
+      (key,) <$> requiredNumber label (Just probability) ("问题「" <> questionId <> "」中选项「" <> key <> "」的概率")
 
 -- 按问题读出答案。线上的是非答案类型是 noul。
 parseAnswers :: Text -> Maybe JsonValue -> ClassifierContext -> IO [(Text, ClassifierAnswer)]
 parseAnswers label value context = case value >>= jsonValueObject of
-  Nothing -> failWith (label <> " returned an unexpected response")
+  Nothing -> failWith (label <> " 返回了意外的响应")
   Just answers ->
     forM (ccQuestions context) $ \(questionId, question) -> do
-      answer <- maybe (failWith (label <> " did not return an answer for " <> questionId)) pure (jsonLookup questionId answers >>= jsonValueObject)
+      let questionText = "问题「" <> questionId <> "」"
+      answer <- maybe (failWith (label <> " 未返回" <> questionText <> "的答案")) pure (jsonLookup questionId answers >>= jsonValueObject)
       let field name = jsonLookup name answer
           answerType = field "type" >>= jsonText
       (questionId,) <$> case question of
@@ -85,16 +86,16 @@ parseAnswers label value context = case value >>= jsonValueObject of
           (Just "choice", Just choice) ->
             ChoiceAnswer choice
               <$> probabilities label (field "probabilities") questionId
-              <*> requiredNumber label (field "confidence") ("confidence for " <> questionId)
-          _ -> failWith (label <> " did not return a choice answer for " <> questionId)
+              <*> requiredNumber label (field "confidence") (questionText <> "的置信度")
+          _ -> failWith (label <> " 未返回" <> questionText <> "的选择题答案")
         ScoreQuestion {} -> do
-          unless (answerType == Just "score") $ failWith (label <> " did not return a score answer for " <> questionId)
+          unless (answerType == Just "score") $ failWith (label <> " 未返回" <> questionText <> "的评分题答案")
           ScoreAnswer
-            <$> requiredNumber label (field "score") ("score for " <> questionId)
-            <*> requiredNumber label (field "confidence") ("confidence for " <> questionId)
+            <$> requiredNumber label (field "score") (questionText <> "的分数")
+            <*> requiredNumber label (field "confidence") (questionText <> "的置信度")
         BoolQuestion {} -> do
-          unless (answerType == Just "noul") $ failWith (label <> " did not return a bool answer for " <> questionId)
-          BoolAnswer <$> requiredNumber label (field "noul") ("probability for " <> questionId)
+          unless (answerType == Just "noul") $ failWith (label <> " 未返回" <> questionText <> "的是非题答案")
+          BoolAnswer <$> requiredNumber label (field "noul") (questionText <> "的概率")
 
 -- 请求里的图片部分：新的状态，以及可选的 assets 与 images。
 data WireImages = WireImages
@@ -108,10 +109,10 @@ addImages :: Text -> ClassifierModel -> ImageInputMode -> [ImageContent] -> Json
 addImages label model mode images state = case mode of
   ImageInputImages -> do
     when (length images > maxDataUrlImages) $
-      failWith (label <> " accepts at most " <> T.pack (show maxDataUrlImages) <> " images for " <> clfId model <> ", got " <> T.pack (show (length images)))
+      failWith (label <> " 的模型「" <> clfId model <> "」最多接受 " <> T.pack (show maxDataUrlImages) <> " 张图片，实际收到 " <> T.pack (show (length images)) <> " 张")
     urls <- forM images $ \image -> do
       unless (icMimeType image `elem` ["image/png", "image/jpeg", "image/webp"]) $
-        failWith (label <> " accepts PNG, JPEG, and WebP images for " <> clfId model <> ", got " <> icMimeType image)
+        failWith (label <> " 的模型「" <> clfId model <> "」只接受 PNG、JPEG 和 WebP 图片，实际收到 " <> icMimeType image)
       pure (imageDataUrl image)
     pure WireImages {wireState = state, wireAssets = Nothing, wireDataUrls = Just urls}
   ImageInputStateImageUrls ->
@@ -123,7 +124,7 @@ addImages label model mode images state = case mode of
       format <- case icMimeType image of
         "image/png" -> pure ("png" :: Text)
         "image/jpeg" -> pure "jpeg"
-        other -> failWith (label <> " accepts PNG and JPEG images for " <> clfId model <> ", got " <> other)
+        other -> failWith (label <> " 的模型「" <> clfId model <> "」只接受 PNG 和 JPEG 图片，实际收到 " <> other)
       pure ("<image-" <> T.pack (show index) <> ">", A.object [("type", A.String "image"), ("format", A.String format), ("data_base64", A.String (icData image))])
     -- 每个 asset 都必须在请求里被引用。名字放在状态之前，Clef 也把图片放在那里。
     pure
@@ -148,9 +149,9 @@ wireQuestions context =
 -- | 经给定的传输运行一次 System One 分类。从不抛异常。
 classifySystemOne :: SystemOneTransport -> ClassifierModel -> ClassifierContext -> ClassifierOptions -> IO ClassifierResult
 classifySystemOne transport model context options =
-  runClassifier model options (formatOperationError (Just (label <> " error"))) $ \record -> do
+  runClassifier model options (formatOperationError (Just (label <> " 错误"))) $ \record -> do
     when (clfApi model /= transportApi transport) $
-      failWith ("Unsupported classifier API: " <> classifierApiText (clfApi model))
+      failWith ("不支持的分类 API：" <> classifierApiText (clfApi model))
     let state = A.Object (ccState context)
         images = ccImages context
     (wire, effectiveOptions) <-
@@ -158,7 +159,7 @@ classifySystemOne transport model context options =
         then pure (WireImages state Nothing Nothing, options)
         else do
           unless (ImageModality `elem` clfInput model) $
-            failWith (label <> " does not support image input for " <> clfId model)
+            failWith (label <> " 的模型「" <> clfId model <> "」不支持图片输入")
           let detected = transportDetectCompat transport model
               overrides = clfCompat model
               mode = maybe (resolvedImageInput detected) id (overrides >>= soImageInput)

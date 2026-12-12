@@ -37,10 +37,10 @@ generatePiImages model context options = do
   let base = imagesBase options
   catchOperation
     ( do
-        when (imgApi model /= PiImage) $ failWith ("Unsupported image API: " <> imageApiText (imgApi model))
+        when (imgApi model /= PiImage) $ failWith ("不支持的图像 API：" <> imageApiText (imgApi model))
         let hasInputImages = not (null [() | UImage _ <- imagesInput context])
         when (hasInputImages && ImageModality `notElem` imgInput model) $
-          failWith (label <> " model " <> imgId model <> " does not support image input")
+          failWith (label <> " 模型「" <> imgId model <> "」不支持图片输入")
         let wireOptions =
               catMaybes
                 [ ("aspectRatio",) . A.String <$> imagesAspectRatio options
@@ -55,7 +55,7 @@ generatePiImages model context options = do
                 ]
                   ++ [("options", A.Object (objectFromList wireOptions)) | not (null wireOptions)]
         body <- postJsonRequest label (endpointUrl (imgBaseUrl model) "image") model requestBody base (PostJsonOptions [] [])
-        object <- maybe (failWith (label <> " returned an unexpected response")) pure (jsonValueObject body)
+        object <- maybe (failWith (label <> " 返回了意外的响应")) pure (jsonValueObject body)
         blocks <- either failWith pure (parseOutput (jsonLookup "output" object))
         pure
           output
@@ -68,25 +68,25 @@ generatePiImages model context options = do
     )
     ( \e -> do
         reason <- failureStopReason base
-        pure output {aiOutput = [], aiStopReason = reason, aiErrorMessage = Just (formatOperationError (Just (label <> " error")) e)}
+        pure output {aiOutput = [], aiStopReason = reason, aiErrorMessage = Just (formatOperationError (Just (label <> " API 错误")) e)}
     )
 
 -- 输出块：文字块要有字符串 text，图片块要有非空的 data 与 mimeType。
 parseOutput :: Maybe JsonValue -> Either Text [UserContentBlock]
 parseOutput raw = case raw >>= jsonList of
-  Nothing -> Left (label <> " returned an unexpected response")
+  Nothing -> Left (label <> " 返回了意外的响应")
   Just items -> traverse block (zip [0 :: Int ..] items)
   where
     block (index, value) = case jsonValueObject value of
-      Nothing -> Left (label <> " returned an invalid output block at index " <> showIndex index)
+      Nothing -> Left (label <> " 返回的输出块无效，下标为 " <> showIndex index)
       Just item -> case jsonLookup "type" item of
         Just (A.String "text") -> case jsonLookup "text" item >>= jsonText of
           Just text -> Right (UText (TextContent text Nothing))
-          Nothing -> Left (label <> " returned an invalid text block at index " <> showIndex index)
+          Nothing -> Left (label <> " 返回的文字块无效，下标为 " <> showIndex index)
         Just (A.String "image") -> case (nonEmpty (jsonLookup "data" item), nonEmpty (jsonLookup "mimeType" item)) of
           (Just imageData, Just mimeType) -> Right (UImage ImageContent {icData = imageData, icMimeType = mimeType})
-          _ -> Left (label <> " returned an invalid image block at index " <> showIndex index)
-        _ -> Left (label <> " returned an unknown output block type at index " <> showIndex index)
+          _ -> Left (label <> " 返回的图片块无效，下标为 " <> showIndex index)
+        _ -> Left (label <> " 返回的输出块类型未知，下标为 " <> showIndex index)
     nonEmpty value = case value >>= jsonText of
       Just text | not (T.null text) -> Just text
       _ -> Nothing

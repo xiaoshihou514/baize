@@ -13,7 +13,7 @@ import Baize.Auth.Types
 import Baize.Errors (ProviderFailure (..))
 import Baize.OAuth.Loopback
 import Baize.OAuth.Page (oauthErrorHtml, oauthSuccessHtml)
-import Baize.OAuth.Runtime (loginCancelled, presentText)
+import Baize.OAuth.Runtime (loginCancelled, loginCancelledMessage, presentText)
 import Control.Concurrent (forkIO, killThread, threadDelay)
 import Control.Concurrent.Async (poll, wait, withAsync)
 import Control.Concurrent.STM
@@ -85,9 +85,9 @@ startCallbackServer options = do
         when first (join (readIORef cleanup))
       respondTo request respond
         | loopbackMethod request /= "GET" || loopbackPath request /= cbPath options =
-            respond (htmlPage 404 (oauthErrorHtml "Callback route not found." Nothing))
+            respond (htmlPage 404 (oauthErrorHtml "未找到回调路径。" Nothing))
         | isJust (cbState options) && lookup "state" (loopbackQuery request) /= cbState options =
-            respond (htmlPage 400 (oauthErrorHtml "State mismatch." Nothing))
+            respond (htmlPage 400 (oauthErrorHtml "OAuth 状态参数 state 不匹配。" Nothing))
         | otherwise = do
             let query = loopbackQuery request
             available <- atomically $ do
@@ -95,34 +95,34 @@ startCallbackServer options = do
               isClaimed <- readTVar claimed
               pure (not settled && not isClaimed)
             if not available
-              then respond (htmlPage 409 (oauthErrorHtml "This sign-in has already been handled." Nothing))
+              then respond (htmlPage 409 (oauthErrorHtml "本次登录已处理。" Nothing))
               else case presentText (lookup "error" query) of
                 Just err -> do
                   let description = maybe err id (lookup "error_description" query)
-                  respond (htmlPage 400 (oauthErrorHtml (providerName <> " authorization failed.") (Just description)))
-                  finish (Left (toException (ProviderFailure (providerName <> " authorization failed: " <> description))))
+                  respond (htmlPage 400 (oauthErrorHtml (providerName <> " 授权失败。") (Just description)))
+                  finish (Left (toException (ProviderFailure (providerName <> " 授权失败：" <> description))))
                 Nothing -> case presentText (lookup "code" query) of
-                  Nothing -> respond (htmlPage 400 (oauthErrorHtml "Missing authorization code." Nothing))
+                  Nothing -> respond (htmlPage 400 (oauthErrorHtml "缺少授权码。" Nothing))
                   Just code -> do
                     won <- atomically $ do
                       settled <- not <$> isEmptyTMVar outcome
                       isClaimed <- readTVar claimed
                       if settled || isClaimed then pure False else True <$ writeTVar claimed True
                     if not won
-                      then respond (htmlPage 409 (oauthErrorHtml "This sign-in has already been handled." Nothing))
+                      then respond (htmlPage 409 (oauthErrorHtml "本次登录已处理。" Nothing))
                       else
                         try (cbComplete options code) >>= \case
                           Right value -> do
                             respond (htmlPage 200 (oauthSuccessHtml ("Signed in to " <> providerName <> ". You may now close this page.")))
                             finish (Right (Just value))
                           Left (failure :: SomeException) -> do
-                            respond (htmlPage 502 (oauthErrorHtml (providerName <> " sign-in failed.") (Just (T.pack (displayException failure)))))
+                            respond (htmlPage 502 (oauthErrorHtml (providerName <> " 登录失败。") (Just (T.pack (displayException failure)))))
                             finish (Left failure)
   server <- listenLoopback (cbHost options) (cbPort options) respondTo
-  unregister <- onAbort signal (\_ -> finish (Left (toException (ProviderFailure "Login cancelled"))))
+  unregister <- onAbort signal (\_ -> finish (Left (toException (ProviderFailure loginCancelledMessage))))
   timer <- case cbTimeoutMs options of
     Nothing -> pure Nothing
-    Just ms -> Just <$> forkIO (threadDelay (ms * 1000) >> finish (Left (toException (ProviderFailure (providerName <> " sign-in timed out")))))
+    Just ms -> Just <$> forkIO (threadDelay (ms * 1000) >> finish (Left (toException (ProviderFailure (providerName <> " 登录超时")))))
   writeIORef cleanup (unregister >> maybe (pure ()) killThread timer)
   -- 信号可能在登记之前已经触发并完成了 finish；此时清理动作还没登记，这里补做。
   settledEarly <- atomically (not <$> isEmptyTMVar outcome)
@@ -139,7 +139,7 @@ startCallbackServer options = do
             if isClaimed then pure False else tryPutTMVar outcome (Right Nothing)
           when cancelled (join (readIORef cleanup))
       , callbackClose = do
-          finish (Left (toException (ProviderFailure "OAuth callback server closed")))
+          finish (Left (toException (ProviderFailure "OAuth 回调服务器已关闭")))
           loopbackClose server
       }
 

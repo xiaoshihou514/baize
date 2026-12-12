@@ -115,7 +115,7 @@ prepareGenerateContent adapter model context options extra = do
   timestamp <- nowMillis
   params <- either failWith pure (buildGenerateContentParams model context options extra timestamp)
   aborted <- isAborted (adapterSignal adapter)
-  when aborted (failWith "Request aborted")
+  when aborted (failWith "请求已取消")
   params' <- applyPayloadHook adapter params
   either failWith pure (toRestRequest params')
 
@@ -132,8 +132,8 @@ topLevelConfigKeys = ["tools", "toolConfig", "safetySettings", "cachedContent", 
 -- 只在 SDK 里起作用的选项丢掉；其余字段放进 generationConfig。
 toRestRequest :: JsonValue -> Either Text (Text, JsonValue)
 toRestRequest params = do
-  object <- maybe (Left "model is required and must be a string") Right (jsonValueObject params)
-  modelName <- maybe (Left "model is required and must be a string") Right (jsonLookup "model" object >>= jsonText)
+  object <- maybe (Left "model 为必填项，必须是字符串") Right (jsonValueObject params)
+  modelName <- maybe (Left "model 为必填项，必须是字符串") Right (jsonLookup "model" object >>= jsonText)
   let config = maybe [] jsonMembers (jsonLookup "config" object >>= jsonValueObject)
       systemInstruction = case lookup "systemInstruction" config of
         Just (A.String text) -> Just (A.object [("role", A.String "user"), ("parts", A.toJSON [A.object [("text", A.String text)]])])
@@ -324,12 +324,12 @@ streamGenerateContent adapter options model providerName url headers body sink =
       failWith $
         fromMaybe
           ( providerName
-              <> " stream ended without a finish reason after receiving "
+              <> " 流结束时未收到停止原因，已收到 "
               <> T.pack (show count)
-              <> (if count == 1 then " chunk" else " chunks")
+              <> " 个数据块"
           )
           blocked
-    _ -> failWith (maybe "An unknown error occurred" ("Provider stopped with: " <>) (amRawStopReason message))
+    _ -> failWith (maybe "发生未知错误" ("提供商停止，原因：" <>) (amRawStopReason message))
   where
     firstOf = \case
       (x : _) -> Just x
@@ -340,9 +340,9 @@ streamGenerateContent adapter options model providerName url headers body sink =
         | Just code <- jsonLookup "code" err >>= jsonInt
         , code >= 400 && code < 600 ->
             failWith
-              ( "got status: "
+              ( "收到状态："
                   <> maybe "undefined" id (jsonLookup "status" err >>= jsonText)
-                  <> ". "
+                  <> "。"
                   <> jsonStringify (A.Object chunk)
               )
       _ -> pure ()
@@ -373,4 +373,3 @@ simpleToolChoice = fmap $ \case
 -- | 一个在准备阶段就以给定消息失败的流。上游在 streamSimple 里同步抛出的错误在这里变成这样的流。
 failedStream :: KnownApi api => Model api -> StreamOptions ext -> Text -> IO (EventStream 'Pending)
 failedStream model options message = runAdapter model (streamBase options) Nothing (\_ _ -> failWith message)
-

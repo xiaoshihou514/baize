@@ -97,23 +97,23 @@ validatorTests =
         "错误"
         [ testCase "在字段处报告缺失的字段与未知的字段" $
             errorsOf (compileDefault readSchema) "{\"offset\":0,\"extra\":true}"
-              @?= [ err "/path" "required" "missing"
-                  , err "/offset" "minimum" "expected >= 1"
-                  , err "/extra" "additionalProperties" "unknown field"
+              @?= [ err "/path" "required" "缺少必填字段"
+                  , err "/offset" "minimum" "应大于或等于 1"
+                  , err "/extra" "additionalProperties" "不允许此字段"
                   ]
         , testCase "有效的值没有错误" $ errorsOf (compileDefault readSchema) "{\"path\":\"a.ts\"}" @?= []
         , testCase "报告带标签联合按标签选中的分支" do
             let v = compileDefault ("{\"type\":\"array\",\"items\":" <> blockSchema <> "}")
-            errorsOf v "[{\"kind\":\"text\",\"text\":\"a\"},{\"kind\":\"image\",\"width\":-1}]" @?= [err "/1/width" "minimum" "expected >= 0"]
-            errorsOf v "[{\"kind\":\"video\"}]" @?= [err "/0/kind" "anyOf" "expected one of [\"text\",\"image\"]"]
+            errorsOf v "[{\"kind\":\"text\",\"text\":\"a\"},{\"kind\":\"image\",\"width\":-1}]" @?= [err "/1/width" "minimum" "应大于或等于 0"]
+            errorsOf v "[{\"kind\":\"video\"}]" @?= [err "/0/kind" "anyOf" "应为以下值之一：[\"text\",\"image\"]"]
         , testCase "路径里的 ~ 与 / 按 JSON Pointer 转义" $
             errorsOf (compileDefault "{\"type\":\"object\",\"properties\":{\"a/b~c\":{\"type\":\"string\"}}}") "{\"a/b~c\":1}"
-              @?= [err "/a~1b~0c" "type" "expected string, got integer"]
+              @?= [err "/a~1b~0c" "type" "应为字符串，实际为整数"]
         , testCase "跟随 $ref 进入被引用的 schema" $
             errorsOf
               (compileDefault "{\"$defs\":{\"point\":{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"number\"}},\"required\":[\"x\"]}},\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/point\"}}")
               "[{\"x\":1},{}]"
-              @?= [err "/1/x" "required" "missing"]
+              @?= [err "/1/x" "required" "缺少必填字段"]
         ]
     , testGroup
         "值"
@@ -141,8 +141,8 @@ validatorTests =
             checks v "{}" @?= False
         , testCase "指向不存在之处的 $ref 让编译失败" do
             let failure schema = either id (const "") (compileSchema defaultCompileOptions (json schema))
-            assertBool "外部文档" ("Unresolved $ref" `T.isInfixOf` failure "{\"$ref\":\"https://example.com/missing.json\"}")
-            assertBool "本地定义" ("Unresolved $ref" `T.isInfixOf` failure "{\"$ref\":\"#/$defs/missing\"}")
+            assertBool "外部文档" ("无法解析 $ref" `T.isInfixOf` failure "{\"$ref\":\"https://example.com/missing.json\"}")
+            assertBool "本地定义" ("无法解析 $ref" `T.isInfixOf` failure "{\"$ref\":\"#/$defs/missing\"}")
         , testCase "draft-07 的语义：$ref 覆盖兄弟关键字" do
             let schema = "{\"definitions\":{\"s\":{\"type\":\"string\"}},\"$ref\":\"#/definitions/s\",\"maxLength\":1}"
             checks (compileWith defaultCompileOptions {optDraft = Draft7} schema) "\"ab\"" @?= True
@@ -153,37 +153,37 @@ validatorTests =
         [ testCase "递归的 schema" do
             let v = compileDefault "{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"number\"},\"children\":{\"type\":\"array\",\"items\":{\"$ref\":\"#\"}}},\"required\":[\"value\"]}"
             checks v "{\"value\":1,\"children\":[{\"value\":2,\"children\":[{\"value\":3}]}]}" @?= True
-            errorsOf v "{\"value\":1,\"children\":[{\"value\":2,\"children\":[{}]}]}" @?= [err "/children/0/children/0/value" "required" "missing"]
+            errorsOf v "{\"value\":1,\"children\":[{\"value\":2,\"children\":[{}]}]}" @?= [err "/children/0/children/0/value" "required" "缺少必填字段"]
         , testCase "相对的根 $id 只应用一次（#11697）" do
             let schema = "{\"$id\":\"schemas/tool.json\",\"type\":\"object\",\"properties\":{\"count\":{\"$ref\":\"#/$defs/count\"}},\"required\":[\"count\"],\"$defs\":{\"count\":{\"type\":\"integer\"}}}"
             checks (compileDefault schema) "{\"count\":2}" @?= True
             let v = compileWith rejecting schema
             checks v "{\"count\":2}" @?= True
-            errorsOf v "{\"count\":\"a\"}" @?= [err "/count" "type" "expected integer, got string"]
+            errorsOf v "{\"count\":\"a\"}" @?= [err "/count" "type" "应为整数，实际为字符串"]
             parsed (compileDefault schema) "{\"count\":\"2\"}" @?= Right (json "{\"count\":2}")
         , testCase "带 unevaluated 关键字的 schema 里相对的根 $id 只应用一次" do
             let props = "{\"$id\":\"schemas/tool.json\",\"type\":\"object\",\"properties\":{\"count\":{\"$ref\":\"#/$defs/count\"}},\"$defs\":{\"count\":{\"type\":\"integer\"}},\"unevaluatedProperties\":false}"
                 v = compileWith rejecting props
             checks v "{\"count\":2}" @?= True
-            errorsOf v "{\"count\":2,\"extra\":1}" @?= [err "/extra" "unevaluatedProperties" "unknown field"]
+            errorsOf v "{\"count\":2,\"extra\":1}" @?= [err "/extra" "unevaluatedProperties" "不允许此字段"]
             let items = "{\"$id\":\"schemas/list.json\",\"type\":\"array\",\"prefixItems\":[{\"$ref\":\"#/$defs/count\"}],\"$defs\":{\"count\":{\"type\":\"integer\"}},\"unevaluatedItems\":false}"
             checks (compileWith rejecting items) "[2]" @?= True
             checks (compileDefault items) "[2,3]" @?= False
         , testCase "说明带相对 $id 的嵌套资源下的错误" do
             let cloned = "{\"$id\":\"https://example.com/root.json\",\"allOf\":[{\"$ref\":\"#/$defs/child\"}],\"$defs\":{\"child\":{\"$id\":\"schemas/tool.json\",\"$ref\":\"#/$defs/props\",\"unevaluatedProperties\":false,\"$defs\":{\"props\":{\"properties\":{\"count\":{\"type\":\"integer\"}}}}}}}"
-            errorsOf (compileDefault cloned) "{\"count\":2,\"extra\":1}" @?= [err "/extra" "unevaluatedProperties" "unknown field"]
+            errorsOf (compileDefault cloned) "{\"count\":2,\"extra\":1}" @?= [err "/extra" "unevaluatedProperties" "不允许此字段"]
             let branch = "{\"$id\":\"https://example.com/root.json\",\"anyOf\":[{\"$id\":\"a/b.json\",\"$ref\":\"#/$defs/n\",\"$defs\":{\"n\":{\"type\":\"integer\"}}},{\"type\":\"boolean\"}]}"
-            errorsOf (compileDefault branch) "{}" @?= [err "" "type" "expected integer, got object"]
+            errorsOf (compileDefault branch) "{}" @?= [err "" "type" "应为整数，实际为对象"]
         , testCase "畸形的 schema 编译失败" $
             case compileSchema defaultCompileOptions (json "{\"properties\":{\"a\":1}}") of
-              Left message -> assertBool (T.unpack message) ("must be an object or a boolean" `T.isInfixOf` message)
+              Left message -> assertBool (T.unpack message) ("必须是对象或布尔值" `T.isInfixOf` message)
               Right _ -> assertFailure "应当失败"
         ]
     , testGroup
         "未解析的引用"
         [ testCase "默认在编译时失败" do
-            compileSchema defaultCompileOptions (json dangling) `failsWith` "Unresolved $ref #/definitions/Missing"
-            compileSchema defaultCompileOptions (json external) `failsWith` "Unresolved $ref https://example.com/schemas/t.json"
+            compileSchema defaultCompileOptions (json dangling) `failsWith` "无法解析 $ref #/definitions/Missing"
+            compileSchema defaultCompileOptions (json external) `failsWith` "无法解析 $ref https://example.com/schemas/t.json"
         , testCase "unresolvedRefs: reject 时只让那一处的值失败" do
             mapM_
               ( \schema -> do
@@ -192,12 +192,12 @@ validatorTests =
                   checks v "{\"t\":1}" @?= False
               )
               [dangling, external]
-            errorsOf (compileWith rejecting dangling) "{\"t\":1}" @?= [err "/t" "$ref" "unresolved reference #/definitions/Missing"]
+            errorsOf (compileWith rejecting dangling) "{\"t\":1}" @?= [err "/t" "$ref" "无法解析引用 #/definitions/Missing"]
         , testCase "那一处的值不做转换" $
-            parsed (compileWith rejecting dangling) "{\"t\":\"1\"}" @?= Left [err "/t" "$ref" "unresolved reference #/definitions/Missing"]
+            parsed (compileWith rejecting dangling) "{\"t\":\"1\"}" @?= Left [err "/t" "$ref" "无法解析引用 #/definitions/Missing"]
         , testCase "没有定义的相对引用" $
             errorsOf (compileWith rejecting "{\"type\":\"object\",\"properties\":{\"a\":{\"$ref\":\"A\"}}}") "{\"a\":{\"x\":\"1\"}}"
-              @?= [err "/a" "$ref" "unresolved reference A"]
+              @?= [err "/a" "$ref" "无法解析引用 A"]
         ]
     , testGroup
         "作为属性、模式属性与数组项的叶子检查"
@@ -234,27 +234,27 @@ validatorTests =
                 v = compileDefault ("{\"type\":\"object\",\"properties\":{\"e\":{\"type\":\"string\",\"enum\":" <> enum <> "}}}")
             checks v "{\"e\":\"v4999\"}" @?= True
             map errorMessage (errorsOf v "{\"e\":\"v5000\"}")
-              @?= ["expected one of [" <> T.intercalate "," (map (\x -> "\"" <> x <> "\"") (take 20 values)) <> ", ... and 4980 more]"]
-            errorsOf (compileDefault "{\"enum\":[\"a\",\"b\"]}") "\"c\"" @?= [err "" "enum" "expected one of [\"a\",\"b\"]"]
+              @?= ["应为以下值之一：[" <> T.intercalate "," (map (\x -> "\"" <> x <> "\"") (take 20 values)) <> ", ...]（另有 4980 个值）"]
+            errorsOf (compileDefault "{\"enum\":[\"a\",\"b\"]}") "\"c\"" @?= [err "" "enum" "应为以下值之一：[\"a\",\"b\"]"]
         , testCase "接受 10000 个值的枚举" do
             let enum = "[" <> T.intercalate "," [T.pack ("\"member" <> show i <> "\"") | i <- [0 :: Int .. 9999]] <> "]"
             checks (compileDefault ("{\"enum\":" <> enum <> "}")) "\"member9999\"" @?= True
         , testCase "用文字描述 contains 的界" do
             let at extra = map errorMessage (take 1 (errorsOf (compileDefault ("{\"type\":\"array\"," <> extra <> "}")) "[\"a\"]"))
-            at "\"contains\":{\"type\":\"number\"}" @?= ["expected at least 1 matching item"]
-            at "\"contains\":{\"type\":\"number\"},\"minContains\":2" @?= ["expected at least 2 matching items"]
-            at "\"contains\":{\"type\":\"string\"},\"maxContains\":0,\"minContains\":0" @?= ["expected at most 0 matching items"]
-            at "\"contains\":{\"type\":\"number\"},\"minContains\":1,\"maxContains\":3" @?= ["expected between 1 and 3 matching items"]
+            at "\"contains\":{\"type\":\"number\"}" @?= ["应至少有 1 项符合模式"]
+            at "\"contains\":{\"type\":\"number\"},\"minContains\":2" @?= ["应至少有 2 项符合模式"]
+            at "\"contains\":{\"type\":\"string\"},\"maxContains\":0,\"minContains\":0" @?= ["应至多有 0 项符合模式"]
+            at "\"contains\":{\"type\":\"number\"},\"minContains\":1,\"maxContains\":3" @?= ["符合模式的项数应在 1 到 3 之间"]
         , testCase "oneOf 的失败归咎于声明了对象最多属性的分支" $
             errorsOf (compileDefault filterSchema) "{\"where\":{\"and\":[{\"field\":\"a\",\"eq\":1,\"x\":2}]}}"
-              @?= [ err "/where/and/0/eq" "type" "expected string, got integer"
-                  , err "/where/and/0/x" "additionalProperties" "unknown field"
+              @?= [ err "/where/and/0/eq" "type" "应为字符串，实际为整数"
+                  , err "/where/and/0/x" "additionalProperties" "不允许此字段"
                   ]
         , testCase "经同一引用在两处到达的值在每处各说明一次" $
             errorsOf
               (compileDefault "{\"type\":\"object\",\"properties\":{\"a\":{\"$ref\":\"#/$defs/P\"},\"b\":{\"$ref\":\"#/$defs/P\"}},\"$defs\":{\"P\":{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}}}}")
               "{\"a\":{\"n\":\"x\"},\"b\":{\"n\":\"x\"}}"
-              @?= [err "/a/n" "type" "expected integer, got string", err "/b/n" "type" "expected integer, got string"]
+              @?= [err "/a/n" "type" "应为整数，实际为字符串", err "/b/n" "type" "应为整数，实际为字符串"]
         ]
     , testCase "TypeBox 额外的格式：url 与 json-pointer-uri-fragment" do
         let url = compileWith withFormats "{\"type\":\"string\",\"format\":\"url\"}"
@@ -305,10 +305,10 @@ coerceTests =
         checkValue v coerced @?= False
     , testCase "parse 返回转换后的值或它的错误" do
         let v = compileDefault "{\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"number\"},\"name\":{\"type\":\"string\"}},\"required\":[\"count\",\"name\"]}"
-        parsed v "{\"count\":\"many\",\"name\":7}" @?= Left [err "/count" "type" "expected number, got string"]
+        parsed v "{\"count\":\"many\",\"name\":7}" @?= Left [err "/count" "type" "应为数值，实际为字符串"]
     , testCase "validate 不做转换" $
         validateValue (compileDefault "{\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}") (json "{\"count\":\"42\",\"tags\":\"a\"}")
-          @?= Left [err "/count" "type" "expected number, got string", err "/tags" "type" "expected array, got string"]
+          @?= Left [err "/count" "type" "应为数值，实际为字符串", err "/tags" "type" "应为数组，实际为字符串"]
     , testGroup
         "第 1 遍：可选的 null"
         [ testCase "去掉可选且不接受 null 的属性里的 null，嵌套的也去掉" $
@@ -433,8 +433,8 @@ coerceTests =
         , testCase "每个分支都拒绝的深层值在线性时间里转换并说明" do
             let v = compileDefault deepSchema
                 deep = iterate (\x -> "{\"c\":" <> x <> "}") "{\"x\":1}" !! 40
-                missing = [err ("/s" <> T.replicate i "/c" <> "/a") "required" "missing" | i <- [0 .. 40]]
-                leaf = err ("/s" <> T.replicate 40 "/c" <> "/x") "type" "expected object, got integer"
+                missing = [err ("/s" <> T.replicate i "/c" <> "/a") "required" "缺少必填字段" | i <- [0 .. 40]]
+                leaf = err ("/s" <> T.replicate 40 "/c" <> "/x") "type" "应为对象，实际为整数"
             parsed v ("{\"s\":" <> deep <> "}") @?= Left (missing ++ [leaf])
         ]
     , testGroup
@@ -549,35 +549,35 @@ toolTests =
     , testCase "拒绝不合法的转换" $
         mapM_
           ( \(schema, input) -> case validateToolArguments (echoTool schema) (callWith ("{\"value\":" <> input <> "}")) of
-              Left message -> assertBool (T.unpack message) ("Validation failed" `T.isPrefixOf` message)
+              Left message -> assertBool (T.unpack message) ("工具「echo」的参数校验失败：" `T.isPrefixOf` message)
               Right _ -> assertFailure "应当失败"
           )
           [("{\"type\":\"boolean\"}", "\"yes\""), ("{\"type\":\"number\"}", "\"abc\""), ("{\"type\":\"null\"}", "\"nil\""), ("{\"type\":\"integer\"}", "\"4x\"")]
-    , testCase "列出错误与收到的参数，格式与上游一字不差" $
-        validateToolArguments (echoTool "{\"type\":\"number\"}") (callWith "{\"value\":\"many\"}")
-          @?= Left "Validation failed for tool \"echo\":\n  - value: expected number, got string\n\nReceived arguments:\n{\n  \"value\": \"many\"\n}"
+    , testCase "大参数不回显正文，只列失败路径和原因" $
+        validateToolArguments (echoTool "{\"type\":\"number\"}") (callWith ("{\"value\":\"" <> T.replicate 8192 "正文" <> "\"}"))
+          @?= Left "工具「echo」的参数校验失败：\n  - value：应为数值，实际为字符串"
     , testCase "多个错误与嵌套的参数" $
         validateToolArguments
           (Tool "edit" "" (asObject (json "{\"type\":\"object\",\"properties\":{\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"oldText\":{\"type\":\"string\"}},\"required\":[\"oldText\"]}}},\"required\":[\"edits\",\"path\"]}")) Nothing)
           (ToolCall "1" "edit" (asObject (json "{\"edits\":[{\"oldText\":[1,{}]},{}]}")) Nothing Nothing Nothing)
-          @?= Left "Validation failed for tool \"edit\":\n  - path: missing\n  - edits.0.oldText: expected string, got array\n  - edits.1.oldText: missing\n\nReceived arguments:\n{\n  \"edits\": [\n    {\n      \"oldText\": [\n        1,\n        {}\n      ]\n    },\n    {}\n  ]\n}"
+          @?= Left "工具「edit」的参数校验失败：\n  - path：缺少必填字段\n  - edits.0.oldText：应为字符串，实际为数组\n  - edits.1.oldText：缺少必填字段"
     , testCase "在属性处报告缺失的必需属性" $
         case validateToolArguments (echoTool "{\"type\":\"string\"}") (callWith "{}") of
-          Left message -> assertBool (T.unpack message) ("  - value: missing" `T.isInfixOf` message)
+          Left message -> assertBool (T.unpack message) ("  - value：缺少必填字段" `T.isInfixOf` message)
           Right _ -> assertFailure "应当失败"
     , testCase "参数 JSON 畸形时报告它，而不是校验空参数（#10897）" $
         validateToolArguments (echoTool "{\"type\":\"string\"}") (callWith "{}") {tcArgumentsError = Just "Unexpected token"}
-          @?= Left "Invalid arguments for tool \"echo\": Unexpected token"
+          @?= Left "工具「echo」的参数无效：Unexpected token"
     , testCase "按名字找工具" do
         validateToolCall [echoTool "{\"type\":\"string\"}"] (callWith "{\"value\":\"x\"}") @?= Right (asObject (json "{\"value\":\"x\"}"))
-        validateToolCall [] (callWith "{}") @?= Left "Tool \"echo\" not found"
+        validateToolCall [] (callWith "{}") @?= Left "找不到工具「echo」"
     , testCase "编译一次，反复校验" do
         validator <- either (assertFailure . T.unpack) pure (compileToolValidator (echoTool "{\"type\":\"integer\"}"))
         validateToolArgumentsWith validator (callWith "{\"value\":\"3\"}") @?= Right (asObject (json "{\"value\":3}"))
     , testCase "根 schema 把参数转成非对象时报告失败" $
         assertBool "应当失败" (isLeft (validateToolArguments (Tool "t" "" (asObject (json "{\"type\":\"array\"}")) Nothing) (callWith "{}")))
     , testCase "点分路径" do
-        formatValidationPath "" @?= "root"
+        formatValidationPath "" @?= "根值"
         formatValidationPath "/edits/0/oldText" @?= "edits.0.oldText"
         formatValidationPath "/a~1b/c~0d" @?= "a/b.c~d"
     ]
@@ -592,7 +592,7 @@ outcome name schema arguments =
   case validateToolArguments (Tool name "" (asObject (json schema)) Nothing) (ToolCall "1" name (asObject (json arguments)) Nothing Nothing Nothing) of
     Right value -> Ok (Object value)
     Left message
-      | "Validation failed" `T.isPrefixOf` message -> Reject (T.strip (T.lines message !! 1))
+      | ("工具「" <> name <> "」的参数校验失败：") `T.isPrefixOf` message -> Reject (T.strip (T.lines message !! 1))
       | otherwise -> Throw (T.takeWhile (/= '\n') message)
 
 expecting :: Text -> Outcome
@@ -613,17 +613,17 @@ probeTests =
       ]
         ++ [ testCase "非法的正则让编译失败" $
                case outcome "mcp-invalid-regex" (object' "{\"s\":{\"type\":\"string\",\"pattern\":\"[\"}}" "") "{\"s\":\"y\"}" of
-                 Throw message -> assertBool (T.unpack message) ("Invalid regular expression: /[/: " `T.isPrefixOf` message)
+                 Throw message -> assertBool (T.unpack message) ("正则表达式 /[/ 无效：" `T.isPrefixOf` message)
                  other -> assertFailure (show other)
            , testCase "每个分支都拒绝的深层递归对象联合不做指数级的工作" do
                let deep = iterate (\x -> "{\"c\":" <> x <> "}") "{\"x\":1}" !! 40
-               outcome "deep" deepSchema ("{\"s\":" <> deep <> "}") @?= Reject "- s.a: missing"
+               outcome "deep" deepSchema ("{\"s\":" <> deep <> "}") @?= Reject "- s.a：缺少必填字段"
            , testCase "10000 个值的枚举接受最后一个成员" do
                let values = [T.pack ("member" <> show i) | i <- [0 :: Int .. 9999]]
                    quoted = map (\v -> "\"" <> v <> "\"") values
                    schema = "{\"type\":\"object\",\"properties\":{\"choice\":{\"type\":\"string\",\"enum\":[" <> T.intercalate "," quoted <> "]}},\"required\":[\"choice\"]}"
                outcome "enum" schema "{\"choice\":\"member9999\"}" @?= Ok (json "{\"choice\":\"member9999\"}")
-               outcome "enum" schema "{\"choice\":\"x\"}" @?= Reject ("- choice: expected one of [" <> T.intercalate "," (take 20 quoted) <> ", ... and 9980 more]")
+               outcome "enum" schema "{\"choice\":\"x\"}" @?= Reject ("- choice：应为以下值之一：[" <> T.intercalate "," (take 20 quoted) <> ", ...]（另有 9980 个值）")
            ]
     )
   where
@@ -638,54 +638,54 @@ probeTests =
     probes =
       [ ("cyclic", nodeSchema, "{\"tree\":{\"name\":\"a\",\"children\":[{\"name\":\"b\",\"children\":[]}]}}", "ok {\"tree\":{\"name\":\"a\",\"children\":[{\"name\":\"b\",\"children\":[]}]}}")
       , ("cyclic", nodeSchema, "{\"tree\":{\"name\":1,\"children\":[]}}", "ok {\"tree\":{\"name\":\"1\",\"children\":[]}}")
-      , ("ref-with-$id", object' "{\"a\":{\"$ref\":\"A\"}}" ",\"required\":[\"a\"]", "{\"a\":{\"x\":\"1\"}}", "REJECT - a: unresolved reference A")
+      , ("ref-with-$id", object' "{\"a\":{\"$ref\":\"A\"}}" ",\"required\":[\"a\"]", "{\"a\":{\"x\":\"1\"}}", "REJECT - a：无法解析引用 A")
       , ("record-string", object' "{\"r\":{\"type\":\"object\",\"patternProperties\":{\"^.*$\":{\"type\":\"number\"}}}}" ",\"required\":[\"r\"]", "{\"r\":{\"a\":\"1\"}}", "ok {\"r\":{\"a\":1}}")
-      , ("record-string", object' "{\"r\":{\"type\":\"object\",\"patternProperties\":{\"^.*$\":{\"type\":\"number\"}}}}" ",\"required\":[\"r\"]", "{\"r\":{\"a\":1,\"b\":\"x\"}}", "REJECT - r.b: expected number, got string")
-      , ("record-literal-keys", object' "{\"r\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\"},\"b\":{\"type\":\"number\"}},\"required\":[\"a\",\"b\"]}}" "", "{\"r\":{\"a\":1}}", "REJECT - r.b: missing")
+      , ("record-string", object' "{\"r\":{\"type\":\"object\",\"patternProperties\":{\"^.*$\":{\"type\":\"number\"}}}}" ",\"required\":[\"r\"]", "{\"r\":{\"a\":1,\"b\":\"x\"}}", "REJECT - r.b：应为数值，实际为字符串")
+      , ("record-literal-keys", object' "{\"r\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\"},\"b\":{\"type\":\"number\"}},\"required\":[\"a\",\"b\"]}}" "", "{\"r\":{\"a\":1}}", "REJECT - r.b：缺少必填字段")
       , ("record-literal-keys", object' "{\"r\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\"},\"b\":{\"type\":\"number\"}},\"required\":[\"a\",\"b\"]}}" "", "{\"r\":{\"a\":1,\"b\":2,\"c\":3}}", "ok {\"r\":{\"a\":1,\"b\":2,\"c\":3}}")
       , ("intersect", "{\"allOf\":[{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\"}},\"required\":[\"a\"]},{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"boolean\"}},\"required\":[\"b\"]}]}", "{\"a\":\"1\",\"b\":\"true\"}", "ok {\"a\":1,\"b\":true}")
       , ("intersect", "{\"allOf\":[{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\"}},\"required\":[\"a\"]},{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"boolean\"}},\"required\":[\"b\"]}]}", "{\"a\":1,\"b\":true,\"c\":1}", "ok {\"a\":1,\"b\":true,\"c\":1}")
       , ("union-objects", unionObjects, "{\"v\":{\"k\":\"x\",\"n\":\"2\"}}", "ok {\"v\":{\"k\":\"x\",\"n\":2}}")
       , ("union-objects", unionObjects, "{\"v\":{\"k\":\"y\",\"s\":2}}", "ok {\"v\":{\"k\":\"y\",\"s\":\"2\"}}")
-      , ("minLength-astral", object' "{\"s\":{\"type\":\"string\",\"minLength\":2}}" ",\"required\":[\"s\"]", "{\"s\":\"😀\"}", "REJECT - s: expected at least 2 characters")
+      , ("minLength-astral", object' "{\"s\":{\"type\":\"string\",\"minLength\":2}}" ",\"required\":[\"s\"]", "{\"s\":\"😀\"}", "REJECT - s：应至少有 2 个字符")
       , ("maxLength-astral", object' "{\"s\":{\"type\":\"string\",\"maxLength\":1}}" ",\"required\":[\"s\"]", "{\"s\":\"😀\"}", "ok {\"s\":\"😀\"}")
       , ("pattern-astral", object' "{\"s\":{\"type\":\"string\",\"pattern\":\"^.$\"}}" ",\"required\":[\"s\"]", "{\"s\":\"😀\"}", "ok {\"s\":\"😀\"}")
       , ("pattern-class-dash", object' "{\"s\":{\"type\":\"string\",\"pattern\":\"^[\\\\w-]+$\"}}" "", "{\"s\":\"a-b\"}", "ok {\"s\":\"a-b\"}")
       , ("pattern-unicode-prop", object' "{\"s\":{\"type\":\"string\",\"pattern\":\"^\\\\p{L}+$\"}}" "", "{\"s\":\"äb\"}", "ok {\"s\":\"äb\"}")
-      , ("pattern-unicode-prop", object' "{\"s\":{\"type\":\"string\",\"pattern\":\"^\\\\p{L}+$\"}}" "", "{\"s\":\"p{L}\"}", "REJECT - s: expected to match ^\\p{L}+$")
+      , ("pattern-unicode-prop", object' "{\"s\":{\"type\":\"string\",\"pattern\":\"^\\\\p{L}+$\"}}" "", "{\"s\":\"p{L}\"}", "REJECT - s：应匹配正则表达式 ^\\p{L}+$")
       , ("multipleOf-float", object' "{\"n\":{\"type\":\"number\",\"multipleOf\":0.01}}" "", "{\"n\":0.07}", "ok {\"n\":0.07}")
       , ("multipleOf-float", object' "{\"n\":{\"type\":\"number\",\"multipleOf\":0.01}}" "", "{\"n\":1.1}", "ok {\"n\":1.1}")
-      , ("uniqueItems-keyorder", object' "{\"a\":{\"type\":\"array\",\"uniqueItems\":true}}" "", "{\"a\":[{\"x\":1,\"y\":2},{\"y\":2,\"x\":1}]}", "REJECT - a: expected unique items")
-      , ("uniqueItems-keyorder", object' "{\"a\":{\"type\":\"array\",\"uniqueItems\":true}}" "", "{\"a\":[1,1.0]}", "REJECT - a: expected unique items")
+      , ("uniqueItems-keyorder", object' "{\"a\":{\"type\":\"array\",\"uniqueItems\":true}}" "", "{\"a\":[{\"x\":1,\"y\":2},{\"y\":2,\"x\":1}]}", "REJECT - a：各项不得重复")
+      , ("uniqueItems-keyorder", object' "{\"a\":{\"type\":\"array\",\"uniqueItems\":true}}" "", "{\"a\":[1,1.0]}", "REJECT - a：各项不得重复")
       , ("formats", formats, "{\"e\":\"a@b.co\"}", "ok {\"e\":\"a@b.co\"}")
-      , ("formats", formats, "{\"e\":\"not-an-email\"}", "REJECT - e: expected format email")
-      , ("formats", formats, "{\"u\":\"relative/path\"}", "REJECT - u: expected format uri")
+      , ("formats", formats, "{\"e\":\"not-an-email\"}", "REJECT - e：应符合 email 格式")
+      , ("formats", formats, "{\"u\":\"relative/path\"}", "REJECT - u：应符合 uri 格式")
       , ("formats", formats, "{\"u\":\"https://x.y/z\"}", "ok {\"u\":\"https://x.y/z\"}")
       , ("formats", formats, "{\"d\":\"2024-01-01T00:00:00Z\"}", "ok {\"d\":\"2024-01-01T00:00:00Z\"}")
-      , ("formats", formats, "{\"d\":\"2024-01-01\"}", "REJECT - d: expected format date-time")
+      , ("formats", formats, "{\"d\":\"2024-01-01\"}", "REJECT - d：应符合 date-time 格式")
       , ("formats", formats, "{\"x\":\"anything\"}", "ok {\"x\":\"anything\"}")
-      , ("formats", formats, "{\"h\":\"under_score.example\"}", "REJECT - h: expected format hostname")
-      , ("formats", formats, "{\"r\":\"[\"}", "REJECT - r: expected format regex")
+      , ("formats", formats, "{\"h\":\"under_score.example\"}", "REJECT - h：应符合 hostname 格式")
+      , ("formats", formats, "{\"r\":\"[\"}", "REJECT - r：应符合 regex 格式")
       , ("formats", formats, "{\"i\":\"00000000-0000-0000-0000-000000000000\"}", "ok {\"i\":\"00000000-0000-0000-0000-000000000000\"}")
-      , ("formats", formats, "{\"i\":\"not\"}", "REJECT - i: expected format uuid")
-      , ("formats", formats, "{\"ip\":\"999.1.1.1\"}", "REJECT - ip: expected format ipv4")
+      , ("formats", formats, "{\"i\":\"not\"}", "REJECT - i：应符合 uuid 格式")
+      , ("formats", formats, "{\"ip\":\"999.1.1.1\"}", "REJECT - ip：应符合 ipv4 格式")
       , ("integer-big", object' "{\"n\":{\"type\":\"integer\"}}" ",\"required\":[\"n\"]", "{\"n\":1e21}", "ok {\"n\":1e+21}")
       , ("integer-big", object' "{\"n\":{\"type\":\"integer\"}}" ",\"required\":[\"n\"]", "{\"n\":9007199254740994}", "ok {\"n\":9007199254740994}")
-      , ("additional-false", object' "{\"a\":{\"type\":\"string\"}}" ",\"required\":[\"a\"],\"additionalProperties\":false", "{\"a\":\"x\",\"b\":1}", "REJECT - b: unknown field")
+      , ("additional-false", object' "{\"a\":{\"type\":\"string\"}}" ",\"required\":[\"a\"],\"additionalProperties\":false", "{\"a\":\"x\",\"b\":1}", "REJECT - b：不允许此字段")
       , ("prototype-key", object' "{\"constructor\":{\"type\":\"string\"},\"toString\":{\"type\":\"number\"}}" "", "{}", "ok {}")
       , ("prototype-key", object' "{\"constructor\":{\"type\":\"string\"},\"toString\":{\"type\":\"number\"}}" "", "{\"constructor\":1}", "ok {\"constructor\":\"1\"}")
       , ("proto-key-value", object' "{}" ",\"additionalProperties\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}", "{\"__proto__\":\"x\",\"a\":\"y\"}", "ok {\"__proto__\":[\"x\"],\"a\":[\"y\"]}")
       , ("mcp-draft7-ref-definitions", draft7Definitions, "{\"t\":{\"path\":\"a\"}}", "ok {\"t\":{\"path\":\"a\"}}")
       , ("mcp-draft7-ref-definitions", draft7Definitions, "{\"t\":{\"path\":42}}", "ok {\"t\":{\"path\":\"42\"}}")
-      , ("mcp-ref-unresolved", object' "{\"t\":{\"$ref\":\"#/definitions/Missing\"}}" "", "{\"t\":1}", "REJECT - t: unresolved reference #/definitions/Missing")
+      , ("mcp-ref-unresolved", object' "{\"t\":{\"$ref\":\"#/definitions/Missing\"}}" "", "{\"t\":1}", "REJECT - t：无法解析引用 #/definitions/Missing")
       , ("mcp-ref-unresolved", object' "{\"t\":{\"$ref\":\"#/definitions/Missing\"}}" "", "{}", "ok {}")
-      , ("mcp-ref-external", object' "{\"t\":{\"$ref\":\"https://example.com/schemas/t.json\"}}" "", "{\"t\":1}", "REJECT - t: unresolved reference https://example.com/schemas/t.json")
+      , ("mcp-ref-external", object' "{\"t\":{\"$ref\":\"https://example.com/schemas/t.json\"}}" "", "{\"t\":1}", "REJECT - t：无法解析引用 https://example.com/schemas/t.json")
       , ("mcp-nullable-openapi", object' "{\"s\":{\"type\":\"string\",\"nullable\":true}}" ",\"required\":[\"s\"]", "{\"s\":null}", "ok {\"s\":\"null\"}")
       , ("mcp-nullable-openapi", object' "{\"s\":{\"type\":\"string\",\"nullable\":true}}" ",\"required\":[\"s\"]", "{\"s\":\"x\"}", "ok {\"s\":\"x\"}")
       , ("mcp-draft7-tuple", draft7Tuple, "{\"p\":[1,\"a\"]}", "ok {\"p\":[1,\"a\"]}")
-      , ("mcp-draft7-tuple", draft7Tuple, "{\"p\":[1,\"a\",3]}", "REJECT - p.2: no value is allowed here")
+      , ("mcp-draft7-tuple", draft7Tuple, "{\"p\":[1,\"a\",3]}", "REJECT - p.2：此处不允许任何值")
       , ("mcp-draft7-tuple", draft7Tuple, "{\"p\":[\"1\",2]}", "ok {\"p\":[1,\"2\"]}")
-      , ("mcp-draft7-ref-sibling", "{\"$schema\":\"http://json-schema.org/draft-07/schema#\",\"type\":\"object\",\"properties\":{\"s\":{\"$ref\":\"#/definitions/S\",\"maxLength\":1}},\"definitions\":{\"S\":{\"type\":\"string\"}}}", "{\"s\":\"abc\"}", "REJECT - s: expected at most 1 characters")
+      , ("mcp-draft7-ref-sibling", "{\"$schema\":\"http://json-schema.org/draft-07/schema#\",\"type\":\"object\",\"properties\":{\"s\":{\"$ref\":\"#/definitions/S\",\"maxLength\":1}},\"definitions\":{\"S\":{\"type\":\"string\"}}}", "{\"s\":\"abc\"}", "REJECT - s：应至多有 1 个字符")
       , ("mcp-draft4-exclusive-bool", object' "{\"n\":{\"type\":\"number\",\"minimum\":0,\"exclusiveMinimum\":true}}" "", "{\"n\":0}", "ok {\"n\":0}")
       , ("mcp-draft4-exclusive-bool", object' "{\"n\":{\"type\":\"number\",\"minimum\":0,\"exclusiveMinimum\":true}}" "", "{\"n\":1}", "ok {\"n\":1}")
       , ("mcp-id-draft4", "{\"$schema\":\"http://json-schema.org/draft-04/schema#\",\"id\":\"http://x/y\",\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}}}", "{\"a\":\"x\"}", "ok {\"a\":\"x\"}")
@@ -700,43 +700,43 @@ probeTests =
       , ("mcp-empty-schema", "{}", "{\"a\":1}", "ok {\"a\":1}")
       , ("mcp-type-object-no-props", "{\"type\":\"object\"}", "{\"a\":1}", "ok {\"a\":1}")
       , ("mcp-boolean-true-prop", object' "{\"a\":true,\"b\":false}" "", "{\"a\":1}", "ok {\"a\":1}")
-      , ("mcp-boolean-true-prop", object' "{\"a\":true,\"b\":false}" "", "{\"b\":1}", "REJECT - b: no value is allowed here")
-      , ("oneOf-overlap", object' "{\"v\":{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"string\",\"maxLength\":5}]}}" "", "{\"v\":\"abc\"}", "REJECT - v: matches more than one alternative")
+      , ("mcp-boolean-true-prop", object' "{\"a\":true,\"b\":false}" "", "{\"b\":1}", "REJECT - b：此处不允许任何值")
+      , ("oneOf-overlap", object' "{\"v\":{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"string\",\"maxLength\":5}]}}" "", "{\"v\":\"abc\"}", "REJECT - v：符合不止一个候选模式")
       , ("oneOf-overlap", object' "{\"v\":{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"string\",\"maxLength\":5}]}}" "", "{\"v\":\"abcdefgh\"}", "ok {\"v\":\"abcdefgh\"}")
-      , ("oneOf-number-integer", object' "{\"v\":{\"oneOf\":[{\"type\":\"number\"},{\"type\":\"integer\"}]}}" "", "{\"v\":2}", "REJECT - v: matches more than one alternative")
+      , ("oneOf-number-integer", object' "{\"v\":{\"oneOf\":[{\"type\":\"number\"},{\"type\":\"integer\"}]}}" "", "{\"v\":2}", "REJECT - v：符合不止一个候选模式")
       , ("oneOf-number-integer", object' "{\"v\":{\"oneOf\":[{\"type\":\"number\"},{\"type\":\"integer\"}]}}" "", "{\"v\":2.5}", "ok {\"v\":2.5}")
-      , ("oneOf-objects-open", oneOfOpen, "{\"v\":{\"a\":\"x\"}}", "REJECT - v: matches more than one alternative")
-      , ("oneOf-objects-open", oneOfOpen, "{\"v\":{}}", "REJECT - v: matches more than one alternative")
-      , ("if-then-else", ifThenElse, "{\"kind\":\"a\"}", "REJECT - n: missing")
+      , ("oneOf-objects-open", oneOfOpen, "{\"v\":{\"a\":\"x\"}}", "REJECT - v：符合不止一个候选模式")
+      , ("oneOf-objects-open", oneOfOpen, "{\"v\":{}}", "REJECT - v：符合不止一个候选模式")
+      , ("if-then-else", ifThenElse, "{\"kind\":\"a\"}", "REJECT - n：缺少必填字段")
       , ("if-then-else", ifThenElse, "{\"kind\":\"b\"}", "ok {\"kind\":\"b\"}")
-      , ("dependentRequired", object' "{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"string\"}}" ",\"dependentRequired\":{\"a\":[\"b\"]}", "{\"a\":\"x\"}", "REJECT - b: required when a is present")
-      , ("dependencies-d7", object' "{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"string\"}}" ",\"dependencies\":{\"a\":[\"b\"]}", "{\"a\":\"x\"}", "REJECT - b: required when a is present")
+      , ("dependentRequired", object' "{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"string\"}}" ",\"dependentRequired\":{\"a\":[\"b\"]}", "{\"a\":\"x\"}", "REJECT - b：存在字段「a」时必填")
+      , ("dependencies-d7", object' "{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"string\"}}" ",\"dependencies\":{\"a\":[\"b\"]}", "{\"a\":\"x\"}", "REJECT - b：存在字段「a」时必填")
       , ("propertyNames", object' "{}" ",\"propertyNames\":{\"pattern\":\"^[a-z]+$\"}", "{\"abc\":1}", "ok {\"abc\":1}")
-      , ("propertyNames", object' "{}" ",\"propertyNames\":{\"pattern\":\"^[a-z]+$\"}", "{\"ABC\":1}", "REJECT - ABC: invalid property name")
-      , ("contains", object' "{\"l\":{\"type\":\"array\",\"contains\":{\"type\":\"number\"}}}" "", "{\"l\":[\"a\"]}", "REJECT - l: expected at least 1 matching item")
+      , ("propertyNames", object' "{}" ",\"propertyNames\":{\"pattern\":\"^[a-z]+$\"}", "{\"ABC\":1}", "REJECT - ABC：字段名无效")
+      , ("contains", object' "{\"l\":{\"type\":\"array\",\"contains\":{\"type\":\"number\"}}}" "", "{\"l\":[\"a\"]}", "REJECT - l：应至少有 1 项符合模式")
       , ("contains", object' "{\"l\":{\"type\":\"array\",\"contains\":{\"type\":\"number\"}}}" "", "{\"l\":[\"a\",1]}", "ok {\"l\":[\"a\",1]}")
       , ("not", object' "{\"s\":{\"not\":{\"type\":\"null\"}}}" "", "{\"s\":\"x\"}", "ok {\"s\":\"x\"}")
       , ("not", object' "{\"s\":{\"not\":{\"type\":\"null\"}}}" "", "{\"s\":null}", "ok {}")
-      , ("minProperties", object' "{\"m\":{\"type\":\"object\",\"minProperties\":1}}" "", "{\"m\":{}}", "REJECT - m: expected at least 1 properties")
+      , ("minProperties", object' "{\"m\":{\"type\":\"object\",\"minProperties\":1}}" "", "{\"m\":{}}", "REJECT - m：应至少有 1 个字段")
       , ("unevaluatedProperties", object' "{\"a\":{\"type\":\"string\"}}" ",\"unevaluatedProperties\":false", "{\"a\":\"x\"}", "ok {\"a\":\"x\"}")
-      , ("unevaluatedProperties", object' "{\"a\":{\"type\":\"string\"}}" ",\"unevaluatedProperties\":false", "{\"a\":\"x\",\"b\":1}", "REJECT - b: unknown field")
+      , ("unevaluatedProperties", object' "{\"a\":{\"type\":\"string\"}}" ",\"unevaluatedProperties\":false", "{\"a\":\"x\",\"b\":1}", "REJECT - b：不允许此字段")
       , ("allOf-additional-false", allOfAdditional, "{\"a\":\"x\"}", "ok {\"a\":\"x\"}")
-      , ("allOf-additional-false", allOfAdditional, "{\"a\":\"x\",\"b\":\"y\"}", "REJECT - b: unknown field")
+      , ("allOf-additional-false", allOfAdditional, "{\"a\":\"x\",\"b\":\"y\"}", "REJECT - b：不允许此字段")
       , ("const-object", object' "{\"c\":{\"const\":{\"x\":1,\"y\":2}}}" "", "{\"c\":{\"y\":2,\"x\":1}}", "ok {\"c\":{\"y\":2,\"x\":1}}")
       , ("enum-object", object' "{\"e\":{\"enum\":[{\"x\":1,\"y\":2}]}}" "", "{\"e\":{\"y\":2,\"x\":1}}", "ok {\"e\":{\"y\":2,\"x\":1}}")
       , ("type-array-multi", object' "{\"v\":{\"type\":[\"string\",\"number\"]}}" "", "{\"v\":true}", "ok {\"v\":\"true\"}")
       , ("type-array-multi", object' "{\"v\":{\"type\":[\"string\",\"number\"]}}" "", "{\"v\":null}", "ok {}")
       , ("nullable-type-array", object' "{\"v\":{\"type\":[\"string\",\"null\"]}}" ",\"required\":[\"v\"]", "{\"v\":null}", "ok {\"v\":null}")
       , ("nullable-type-array", object' "{\"v\":{\"type\":[\"string\",\"null\"]}}" ",\"required\":[\"v\"]", "{\"v\":5}", "ok {\"v\":\"5\"}")
-      , ("exclusiveMinimum-number", object' "{\"n\":{\"type\":\"number\",\"exclusiveMinimum\":0}}" "", "{\"n\":0}", "REJECT - n: expected > 0")
-      , ("exclusiveMinimum-number", object' "{\"n\":{\"type\":\"number\",\"exclusiveMinimum\":0}}" "", "{\"n\":\"0\"}", "REJECT - n: expected > 0")
-      , ("maxItems", object' "{\"l\":{\"type\":\"array\",\"maxItems\":1}}" "", "{\"l\":[1,2]}", "REJECT - l: expected at most 1 items")
+      , ("exclusiveMinimum-number", object' "{\"n\":{\"type\":\"number\",\"exclusiveMinimum\":0}}" "", "{\"n\":0}", "REJECT - n：应大于 0")
+      , ("exclusiveMinimum-number", object' "{\"n\":{\"type\":\"number\",\"exclusiveMinimum\":0}}" "", "{\"n\":\"0\"}", "REJECT - n：应大于 0")
+      , ("maxItems", object' "{\"l\":{\"type\":\"array\",\"maxItems\":1}}" "", "{\"l\":[1,2]}", "REJECT - l：应至多有 1 项")
       , ("maxItems", object' "{\"l\":{\"type\":\"array\",\"maxItems\":1}}" "", "{\"l\":\"x\"}", "ok {\"l\":[\"x\"]}")
       , ("discriminator-openapi", discriminator, "{\"p\":{\"kind\":\"a\",\"x\":\"1\"}}", "ok {\"p\":{\"kind\":\"a\",\"x\":1}}")
       , ("discriminator-openapi", discriminator, "{\"p\":{\"kind\":\"b\"}}", "ok {\"p\":{\"kind\":\"b\"}}")
       , ("ref-root-defs", refRootDefs, "{\"a\":\"x\"}", "ok {\"a\":\"x\"}")
       , ("ref-root-defs", refRootDefs, "{\"a\":1}", "ok {\"a\":\"1\"}")
-      , ("ref-root-defs", refRootDefs, "{}", "REJECT - a: missing")
+      , ("ref-root-defs", refRootDefs, "{}", "REJECT - a：缺少必填字段")
       , ("ref-recursive", "{\"$defs\":{\"N\":{\"type\":\"object\",\"properties\":{\"c\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/N\"}},\"v\":{\"type\":\"integer\"}}}},\"type\":\"object\",\"properties\":{\"root\":{\"$ref\":\"#/$defs/N\"}}}", "{\"root\":{\"v\":\"2\",\"c\":[{\"v\":\"3\",\"c\":[]}]}}", "ok {\"root\":{\"v\":2,\"c\":[{\"v\":3,\"c\":[]}]}}")
       , ("ref-percent", object' "{\"a\":{\"$ref\":\"#/$defs/a%20b\"}}" ",\"$defs\":{\"a b\":{\"type\":\"string\"}}", "{\"a\":\"x\"}", "ok {\"a\":\"x\"}")
       , ("ref-percent", object' "{\"a\":{\"$ref\":\"#/$defs/a%20b\"}}" ",\"$defs\":{\"a b\":{\"type\":\"string\"}}", "{\"a\":1}", "ok {\"a\":\"1\"}")
@@ -746,10 +746,10 @@ probeTests =
       , ("anyOf-null-default", object' "{\"v\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}],\"default\":null}}" "", "{\"v\":null}", "ok {\"v\":null}")
       , ("anyOf-null-default", object' "{\"v\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}],\"default\":null}}" "", "{}", "ok {}")
       , ("format-date-time-lower", object' "{\"d\":{\"type\":\"string\",\"format\":\"date-time\"}}" "", "{\"d\":\"2024-01-01t00:00:00z\"}", "ok {\"d\":\"2024-01-01t00:00:00z\"}")
-      , ("format-date-time-lower", object' "{\"d\":{\"type\":\"string\",\"format\":\"date-time\"}}" "", "{\"d\":\"2024-01-01 00:00:00Z\"}", "REJECT - d: expected format date-time")
-      , ("format-url", object' "{\"u\":{\"type\":\"string\",\"format\":\"url\"}}" "", "{\"u\":\"not a url\"}", "REJECT - u: expected format url")
+      , ("format-date-time-lower", object' "{\"d\":{\"type\":\"string\",\"format\":\"date-time\"}}" "", "{\"d\":\"2024-01-01 00:00:00Z\"}", "REJECT - d：应符合 date-time 格式")
+      , ("format-url", object' "{\"u\":{\"type\":\"string\",\"format\":\"url\"}}" "", "{\"u\":\"not a url\"}", "REJECT - u：应符合 url 格式")
       , ("integer-as-float-1e0", object' "{\"n\":{\"type\":\"integer\"}}" "", "{\"n\":1e3}", "ok {\"n\":1000}")
-      , ("required-missing-props", "{\"type\":\"object\",\"required\":[\"a\"]}", "{}", "REJECT - a: missing")
+      , ("required-missing-props", "{\"type\":\"object\",\"required\":[\"a\"]}", "{}", "REJECT - a：缺少必填字段")
       , ("required-missing-props", "{\"type\":\"object\",\"required\":[\"a\"]}", "{\"a\":null}", "ok {\"a\":null}")
       , ("string-to-number-trim", object' "{\"n\":{\"type\":\"number\"}}" "", "{\"n\":\" 12 \"}", "ok {\"n\":12}")
       , ("string-to-number-trim", object' "{\"n\":{\"type\":\"number\"}}" "", "{\"n\":\"0x10\"}", "ok {\"n\":16}")
@@ -758,13 +758,13 @@ probeTests =
       , ("tree valid", treeSchema, "{\"t\":[\"a\",[\"b\"]]}", "ok {\"t\":[\"a\",[\"b\"]]}")
       , ("tree number", treeSchema, "{\"t\":5}", "ok {\"t\":\"5\"}")
       , ("tree [5]", treeSchema, "{\"t\":[5]}", "ok {\"t\":[\"5\"]}")
-      , ("tree object", treeSchema, "{\"t\":{}}", "REJECT - t: expected string, got object")
+      , ("tree object", treeSchema, "{\"t\":{}}", "REJECT - t：应为字符串，实际为对象")
       , ("json valid", jsonSchema, "{\"data\":{\"a\":[1,\"x\",{\"b\":true}]}}", "ok {\"data\":{\"a\":[1,\"x\",{\"b\":true}]}}")
       , ("json null", jsonSchema, "{\"data\":null}", "ok {\"data\":\"null\"}")
       , ("json nested null", jsonSchema, "{\"data\":{\"a\":[1,null]}}", "ok {\"data\":{\"a\":[1,\"null\"]}}")
       , ("filter valid", filterSchema, "{\"where\":{\"and\":[{\"field\":\"a\",\"eq\":\"b\"}]}}", "ok {\"where\":{\"and\":[{\"field\":\"a\",\"eq\":\"b\"}]}}")
-      , ("filter bad leaf", filterSchema, "{\"where\":{\"and\":[{\"field\":\"a\",\"eq\":1,\"x\":2}]}}", "REJECT - where.and.0.eq: expected string, got integer")
-      , ("filter deep bad", filterSchema, "{\"where\":{\"and\":[{\"and\":[{\"and\":[{\"and\":[{\"and\":[{\"field\":1}]}]}]}]}]}}", "REJECT - where.and.0.and.0.and.0.and.0.and.0.eq: missing")
+      , ("filter bad leaf", filterSchema, "{\"where\":{\"and\":[{\"field\":\"a\",\"eq\":1,\"x\":2}]}}", "REJECT - where.and.0.eq：应为字符串，实际为整数")
+      , ("filter deep bad", filterSchema, "{\"where\":{\"and\":[{\"and\":[{\"and\":[{\"and\":[{\"and\":[{\"field\":1}]}]}]}]}]}}", "REJECT - where.and.0.and.0.and.0.and.0.and.0.eq：缺少必填字段")
       , ("additionalProperties on declared properties", object' "{\"amount\":{\"type\":\"number\"},\"label\":{\"type\":\"string\"}}" ",\"required\":[\"amount\",\"label\"],\"additionalProperties\":{\"type\":\"integer\"}", "{\"amount\":3.5,\"label\":\"7\"}", "ok {\"amount\":3.5,\"label\":\"7\"}")
       , ("property names are not patterns", object' "{\"a.b\":{\"type\":\"integer\"},\"axb\":{\"type\":\"string\"}}" ",\"required\":[\"a.b\",\"axb\"]", "{\"a.b\":\"4\",\"axb\":\"5.8\"}", "ok {\"a.b\":4,\"axb\":\"5.8\"}")
       , ("StringEnum with an empty member from null", object' "{\"mode\":{\"type\":\"string\",\"enum\":[\"\",\"x\"]}}" ",\"required\":[\"mode\"]", "{\"mode\":null}", "ok {\"mode\":\"\"}")

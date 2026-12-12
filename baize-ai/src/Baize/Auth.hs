@@ -181,7 +181,7 @@ defaultOAuthRefreshTimeoutMs = 15000
 readStoredCredential :: CredentialStore -> Text -> AbortSignal -> IO (Maybe Credential)
 readStoredCredential store providerId signal =
   csRead store providerId signal `catch` \(e :: SomeException) ->
-    rethrowAbort e $ throwIO (modelsErrorWith ErrAuth ("Credential store read failed for " <> providerId) e)
+    rethrowAbort e $ throwIO (modelsErrorWith ErrAuth ("无法读取提供商「" <> providerId <> "」的已存凭据") e)
 
 -- 取消照原样抛出，其他异常交给处理器。
 rethrowAbort :: SomeException -> IO a -> IO a
@@ -223,7 +223,7 @@ resolveProviderAuth providerId auth store context overrides = do
   where
     resolveApiKey requestContext apiKey credential signal =
       apiKeyResolve apiKey (AuthInput requestContext credential signal) `catch` \(e :: SomeException) ->
-        rethrowAbort e $ throwIO (modelsErrorWith ErrAuth ("API key auth failed for provider " <> providerId) e)
+        rethrowAbort e $ throwIO (modelsErrorWith ErrAuth ("提供商「" <> providerId <> "」的 API 密钥认证失败") e)
 
 -- | 在凭据存储的锁之下刷新存储的 OAuth 凭据，并在释放锁之前写回。『needsRefresh』在锁内重新检查，
 -- 所以并发的调用方与进程只刷新一次。
@@ -260,7 +260,7 @@ refreshStoredOAuthCredential store providerId oauth needsRefresh signal = do
                 refreshed <-
                   withTimeoutSignal defaultOAuthRefreshTimeoutMs (\timeout -> raceAbort timeout (oauthRefresh oauth credential timeout))
                     `catch` \(e :: SomeException) ->
-                      throwIO (modelsErrorWith ErrOAuth ("OAuth refresh failed for " <> providerId) e)
+                      throwIO (modelsErrorWith ErrOAuth ("无法刷新提供商「" <> providerId <> "」的 OAuth 凭据") e)
                 pure (Just (OAuthCredentialOf refreshed))
           -- 期间登出了：什么都不改。
           _ -> pure Nothing
@@ -270,7 +270,7 @@ refreshStoredOAuthCredential store providerId oauth needsRefresh signal = do
           Just (modelsErr :: ModelsError) -> throwIO modelsErr
           Nothing -> do
             throwIfAborted signal
-            throwIO (modelsErrorWith ErrAuth ("Credential store modify failed for " <> providerId) e)
+            throwIO (modelsErrorWith ErrAuth ("无法更新提供商「" <> providerId <> "」的已存凭据") e)
     )
       `finally` unregister
   pure $ case post of
@@ -301,12 +301,12 @@ resolveStoredOAuth store providerId oauth stored signal minValidity = do
             -- 默认的五分钟窗口只触发刷新，不是对提供商的约定；显式要求有效期的调用方才要求刷新之后满足它。
             stillSoon <- expiresSoon refreshed
             case minValidity of
-              Just _ | stillSoon -> throwIO (modelsError ErrOAuth ("OAuth refresh returned a token that expires too soon for " <> providerId))
+              Just _ | stillSoon -> throwIO (modelsError ErrOAuth ("提供商「" <> providerId <> "」刷新的 OAuth 令牌不满足最短有效期要求"))
               _ -> pure (Just refreshed)
   case credential of
     Nothing -> pure Nothing
     Just valid -> do
       auth <-
         oauthToAuth oauth valid `catch` \(e :: SomeException) ->
-          throwIO (modelsErrorWith ErrOAuth ("OAuth auth derivation failed for " <> providerId) e)
+          throwIO (modelsErrorWith ErrOAuth ("无法从提供商「" <> providerId <> "」的 OAuth 凭据生成认证信息") e)
       pure (Just (AuthResult auth Nothing (Just "OAuth")))

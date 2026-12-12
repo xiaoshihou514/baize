@@ -42,7 +42,7 @@ buildChatParams model context options =
 -- 解析补全：响应标识、用量、第一个选项的错误与结束原因、文字与图片。
 parseChatResponse :: ImageModel -> JsonValue -> AssistantImages -> AssistantImages
 parseChatResponse model body output0 = case jsonValueObject body of
-  Nothing -> failImageResult output0 "Provider returned an unexpected response"
+  Nothing -> failImageResult output0 "提供商返回了意外的响应"
   Just object ->
     let output =
           output0
@@ -56,7 +56,7 @@ parseChatResponse model body output0 = case jsonValueObject body of
           Just (first : _) -> jsonValueObject first
           _ -> Nothing
      in case firstChoice of
-          Nothing -> failImageResult output (maybe "Provider returned no choices" id bodyError)
+          Nothing -> failImageResult output (maybe "提供商未返回任何补全选项" id bodyError)
           Just choice -> case maybe bodyError Just (parseOpenRouterError (jsonLookup "error" choice)) of
             Just message -> failImageResult output message
             Nothing -> case jsonLookup "finish_reason" choice >>= jsonText of
@@ -65,8 +65,8 @@ parseChatResponse model body output0 = case jsonValueObject body of
                     failImageResult output $ case nativeFinishReason choice of
                       Just nativeReason
                         | nativeReason /= finishReason ->
-                            "Provider finish_reason: " <> finishReason <> " (native_finish_reason: " <> nativeReason <> ")"
-                      _ -> "Provider finish_reason: " <> finishReason
+                            "提供商的结束原因：" <> finishReason <> "（原始结束原因：" <> nativeReason <> "）"
+                      _ -> "提供商的结束原因：" <> finishReason
               _ -> output {aiOutput = contentOf (jsonLookup "message" choice >>= jsonValueObject)}
   where
     contentOf message =

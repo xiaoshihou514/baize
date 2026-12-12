@@ -1,8 +1,7 @@
 -- 提供商 HTTP 错误的展示，对应上游 utils/error-body.ts。
 --
 -- 上游要在多个 SDK 的错误对象里探测状态码与响应体；白泽直接用原始 HTTP，所以状态码与响应体
--- 总在『HttpStatusError』里。这里只负责按上游的消息格式拼出展示文本：溢出判定与重试判定的正则
--- 依赖这些格式。
+-- 总在『HttpStatusError』里。这里只拼出展示文本，保留 HTTP 状态码与上游响应；溢出与重试判定仍可读取它们。
 module Baize.ErrorBody
   ( maxProviderErrorBodyChars
   , truncateErrorText
@@ -55,7 +54,7 @@ formatProviderError prefix e = case fromException e of
   Nothing -> errorMessageOf e
   where
     statusFallback statusError
-      | T.null (httpErrorStatusText statusError) = "status code (no body)"
+      | T.null (httpErrorStatusText statusError) = "状态码（无响应体）"
       | otherwise = httpErrorStatusText statusError
 
 -- | 异常的展示文本，不带提供商前缀。

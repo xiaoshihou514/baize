@@ -1,5 +1,11 @@
 # baize-ai 变更记录
 
+## 未发布
+
+- 白泽生成的模型目录、传输、提供方适配及认证错误使用中文；远端错误细节和协议字段保持原样。
+- 新增 `openAICompatibleProviderOptions`，将自建服务的地址、模型和有密钥或无认证的适配器选择集中在同一处。
+- Chat Completions 简化接口调整了模型不支持的思考等级时，在助手消息上记录 `thinking_level_adjusted`、请求值和实际值。
+
 ## 0.2.1
 
 - 自建 OpenAI Chat Completions 服务可显式选择 `openAICompletionsKeylessApi`，无需伪造密钥。不改变默认适配器的认证要求，也不会因已有 Cloudflare 网关认证头而补造 Bearer 值。

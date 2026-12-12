@@ -129,7 +129,7 @@ syntheticToolResult timestamp call =
     ToolResultMessage
       { trToolCallId = tcId call
       , trToolName = tcName call
-      , trContent = [UText (TextContent "No result provided" Nothing)]
+      , trContent = [UText (TextContent "没有收到这次工具调用的结果" Nothing)]
       , trDetails = Nothing
       , trUsage = Nothing
       , trNestedCalls = Nothing

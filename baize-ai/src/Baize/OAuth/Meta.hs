@@ -69,7 +69,7 @@ formHeaders = [("Content-Type", "application/x-www-form-urlencoded"), ("Accept",
 
 errorDetail :: Maybe JsonObject -> Text
 errorDetail json =
-  maybe "" (": " <>) . listToMaybe $
+  maybe "" ("：" <>) . listToMaybe $
     mapMaybe (\key -> json >>= stringField key >>= nonBlank) ["error_description", "detail", "message", "error"]
   where
     nonBlank value = let trimmed = T.strip value in if T.null trimmed then Nothing else Just trimmed
@@ -92,7 +92,7 @@ startDeviceAuthorization runtime signal = do
       oauthPostForm runtime requestSignal deviceAuthorizationUrl formHeaders [("client_id", clientId)]
   let json = responseJsonObject response
   unless (responseOk response) $
-    failWith ("Meta device authorization failed with status " <> statusText response <> errorDetail json)
+    failWith ("Meta 设备授权失败，HTTP 状态码 " <> statusText response <> errorDetail json)
   let uri name = json >>= trustedHttpUrlValue . jsonLookup name
   case (json >>= nonEmptyStringField "device_code", json >>= nonEmptyStringField "user_code", uri "verification_uri_complete" <|> uri "verification_uri") of
     (Just code, Just user, Just verification) ->
@@ -104,7 +104,7 @@ startDeviceAuthorization runtime signal = do
           , intervalSeconds = json >>= positiveNumberField "interval"
           , expiresInSeconds = json >>= positiveNumberField "expires_in"
           }
-    _ -> failWith ("Invalid Meta device authorization response: " <> maybe "null" (jsonStringify . A.Object) json)
+    _ -> failWith ("Meta 设备授权响应无效：" <> maybe "null" (jsonStringify . A.Object) json)
 
 pollForIdentityToken :: OAuthRuntime -> DeviceAuthorization -> AbortSignal -> IO Text
 pollForIdentityToken runtime device signal =
@@ -133,9 +133,9 @@ pollForIdentityToken runtime device signal =
             _ -> case json >>= jsonLookup "error" of
               Just (A.String "authorization_pending") -> PollPending
               Just (A.String "slow_down") -> PollSlowDown (json >>= positiveNumberField "interval")
-              Just (A.String "access_denied") -> PollFailed "Meta login was denied."
-              Just (A.String "expired_token") -> PollFailed "Meta device authorization expired. Please restart login."
-              _ -> PollFailed ("Meta device token request failed with status " <> statusText response <> errorDetail json)
+              Just (A.String "access_denied") -> PollFailed "Meta 登录被拒绝。"
+              Just (A.String "expired_token") -> PollFailed "Meta 设备授权已过期。请重新登录。"
+              _ -> PollFailed ("Meta 设备令牌请求失败，HTTP 状态码 " <> statusText response <> errorDetail json)
       }
 
 -- 用身份令牌换一个 Model API 密钥。密钥约一天有效。
@@ -159,19 +159,19 @@ mintApiKey runtime identityToken signal = do
   if
     -- 身份令牌不能续期（见文件开头）；只有重新走设备授权才行。
     | status == 401 || status == 403 ->
-        failWith ("Meta session expired (status " <> statusText response <> "). Run `/login meta` to sign in again." <> errorDetail json)
-    | not (responseOk response) -> failWith ("Meta API key mint failed with status " <> statusText response <> errorDetail json)
+        failWith ("Meta 会话已过期（HTTP " <> statusText response <> "）" <> errorDetail json <> "。请运行 `/login meta` 重新登录。")
+    | not (responseOk response) -> failWith ("Meta API 密钥签发失败，HTTP 状态码 " <> statusText response <> errorDetail json)
     | otherwise -> case json >>= nonEmptyStringField "api_key" of
         Just apiKey -> do
           now <- runtimeNow runtime
           pure OAuthCredential {oaRefresh = identityToken, oaAccess = apiKey, oaExpires = now + apiKeyLifetimeMs, oaExtra = mempty}
         Nothing ->
           let actionUrl = json >>= trustedHttpUrlValue . jsonLookup "action_url"
-           in failWith ("Meta did not issue an API key." <> maybe "" (" Complete setup at " <>) actionUrl)
+           in failWith ("Meta 未签发 API 密钥。" <> maybe "" ("请在此完成设置：" <>) actionUrl)
 
 loginMeta :: OAuthRuntime -> ProviderAuthInteraction -> IO OAuthCredential
 loginMeta runtime interaction =
-  -- 进行中的请求被取消时抛出的是底层异常；登录界面按 "Login cancelled" 识别取消。
+  -- 进行中的请求被取消时抛出的是底层异常；这里统一为登录取消错误。
   cancelledOnAbort signal $ do
     device <- startDeviceAuthorization runtime signal
     providerNotify

@@ -36,6 +36,7 @@ tests =
         "与提供商无关的请求大小溢出（413）"
         [ "github-copilot API error (413): {\"message\":\"failed to parse request\",\"code\":\"\"}"
         , "custom-provider API error (413): Payload Too Large"
+        , "custom-provider API 错误 (413): Payload Too Large"
         , "413 {\"error\":{\"message\":\"failed to parse request\",\"code\":\"\"}}"
         , "413: {\"code\":\"plugin_request_too_large\",\"message\":\"request too large\"}"
         , "413"
@@ -110,9 +111,11 @@ tests =
         isContextOverflow (errorMessage "500 `model runner crashed unexpectedly`") (Just 32768) @?= False
     , testCase "不带消息体的 400 只对 Cerebras 算溢出" do
         isContextOverflow (errorMessageFrom "cerebras" "400 status code (no body)") (Just 131072) @?= True
+        isContextOverflow (errorMessageFrom "cerebras" "400 状态码（无响应体）") (Just 131072) @?= True
         isContextOverflow (errorMessageFrom "opencode-go" "400 status code (no body)") (Just 1000000) @?= False
-    , testCase "Bedrock 限流的 Too many tokens 不算溢出" $
+    , testCase "Bedrock 限流的 Too many tokens 不算溢出" do
         isContextOverflow (errorMessage "Throttling error: Too many tokens, please wait before trying again.") (Just 200000) @?= False
+        isContextOverflow (errorMessage "限流错误：Too many tokens, please wait before trying again.") (Just 200000) @?= False
     , testCase "Bedrock 服务不可用不算溢出" $
         isContextOverflow (errorMessage "Service unavailable: The service is temporarily unavailable.") (Just 200000) @?= False
     , testCase "一般的限流不算溢出" $

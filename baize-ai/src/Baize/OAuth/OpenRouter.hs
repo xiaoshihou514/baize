@@ -88,7 +88,7 @@ exchangeAuthorizationCode runtime code verifier signal = do
         body <- case A.decodeStrict (oauthBody response) of
           Just value -> pure (fromMaybe mempty (jsonValueObject value))
           Nothing
-            | responseOk response -> failWith "OpenRouter OAuth returned invalid JSON"
+            | responseOk response -> failWith "OpenRouter OAuth 返回了无效的 JSON"
             | otherwise -> pure mempty
         pure (response, body)
   (response, body) <-
@@ -97,17 +97,17 @@ exchangeAuthorizationCode runtime code verifier signal = do
       if
         | isJust (fromException e :: Maybe SomeAsyncException) -> throwIO e
         | aborted -> loginCancelled
-        | isJust (fromException e :: Maybe TimedOut) -> failWith "OpenRouter OAuth token exchange timed out"
+        | isJust (fromException e :: Maybe TimedOut) -> failWith "OpenRouter OAuth 令牌交换超时"
         | otherwise -> throwIO e
   unless (responseOk response) $
     failWith
-      ( "OpenRouter OAuth key exchange failed (HTTP "
+      ( "OpenRouter OAuth 密钥交换失败（HTTP "
           <> T.pack (show (oauthStatus response))
-          <> ")"
-          <> maybe "" (": " <>) (errorDetail body)
+          <> "）"
+          <> maybe "" ("：" <>) (errorDetail body)
       )
   case nonEmptyStringField "key" body of
-    Nothing -> failWith "OpenRouter OAuth response carries no \"key\""
+    Nothing -> failWith "OpenRouter OAuth 响应缺少 key 字段"
     Just key -> pure OAuthCredential {oaAccess = key, oaRefresh = "", oaExpires = maxSafeInteger, oaExtra = mempty}
 
 loginOpenRouter :: OAuthRuntime -> ProviderAuthInteraction -> IO OAuthCredential
@@ -147,7 +147,7 @@ loginOpenRouter runtime interaction = do
         case result of
           FromCallback credential -> pure credential
           FromManual input -> case presentText (parseAuthorizationInput input) of
-            Nothing -> failWith "Missing authorization code"
+            Nothing -> failWith "缺少授权码"
             Just code -> do
               providerNotify interaction (AuthProgress "Exchanging authorization code for an API key...")
               exchange code

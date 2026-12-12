@@ -47,20 +47,19 @@ catchOperation action handler =
     Just (_ :: SomeAsyncException) -> throwIO e
     Nothing -> handler e
 
--- | 把失败格式化成结果的 errorMessage，与上游 formatProviderError(normalizeProviderError(error), prefix) 一致。
+-- | 把失败格式化成结果的 errorMessage；响应体和底层异常的说明保留原文。
 --
--- HTTP 失败的消息是 "<名称> returned <状态>"：响应体非空且不在消息里时，带前缀为
+-- HTTP 失败的消息由接口名称和状态码组成：响应体非空且不在消息里时，带前缀为
 -- "<前缀> (<状态>): <响应体>"，不带前缀为 "<状态>: <响应体>"；响应体为空时带前缀为
--- "<前缀> (<状态>): <消息>"，不带前缀就是消息本身。取消是 "Request aborted"，单次请求超时是
--- "Request timed out after <毫秒>ms"，与上游的重试与超时包装相同。其他异常用它自己的消息。
+-- "<前缀> (<状态>): <消息>"，不带前缀就是消息本身。取消与单次请求超时各有固定的说明。
 formatOperationError :: Maybe Text -> SomeException -> Text
 formatOperationError prefix e
-  | Just Aborted {} <- fromException e = "Request aborted"
-  | Just (TimedOut milliseconds) <- fromException e = "Request timed out after " <> T.pack (show milliseconds) <> "ms"
+  | Just Aborted {} <- fromException e = "请求已取消"
+  | Just (TimedOut milliseconds) <- fromException e = "请求在等待 " <> T.pack (show milliseconds) <> " 毫秒后超时"
   | Just statusError <- fromException e =
       let status = T.pack (show (httpErrorStatus statusError))
           body = truncateErrorText (T.strip (httpErrorBody statusError)) maxProviderErrorBodyChars
-          message = httpErrorLabel statusError <> " returned " <> status
+          message = httpErrorLabel statusError <> " 返回 HTTP 状态码 " <> status
           -- 消息已经含有响应体（或没有响应体）时只展示消息。
           carriesBody = T.null body || body `T.isInfixOf` message
        in case prefix of

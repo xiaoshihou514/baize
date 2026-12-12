@@ -66,7 +66,7 @@ import qualified Data.Text as T
 -- 嵌入的目录解码失败时抛出 ModelsError model_source，而不是给出没有模型的提供商。
 builtinProviders :: IO [Provider]
 builtinProviders = case decodeBuiltinCatalog of
-  Left err -> throwIO (modelsError ErrModelSource ("Built-in model catalog is invalid: " <> T.pack err))
+  Left err -> throwIO (modelsError ErrModelSource ("内置模型目录无效：" <> T.pack err))
   Right _ ->
     sequence
       [ amazonBedrockProvider

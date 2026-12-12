@@ -168,10 +168,10 @@ failSink sink exception = emitErrorWith sink reason (errorMessageOf exception)
       Just Aborted {} -> ErrorAborted
       Nothing -> ErrorError
 
--- | 异常对应的消息文本。主动取消没有原因时是上游的固定文字。
+-- | 异常对应的消息文本。主动取消时若提供了原因，保留原异常说明。
 errorMessageOf :: SomeException -> Text
 errorMessageOf e = case fromException e of
-  Just (Aborted Nothing) -> "Request was aborted"
+  Just (Aborted Nothing) -> "请求已取消"
   Just (Aborted (Just cause)) -> T.strip (T.pack (displayException cause))
   Nothing -> T.strip (T.pack (displayException e))
 
@@ -186,7 +186,7 @@ streamWith api provider model produce = mask_ $ do
     case outcome of
       Right () -> readTVarIO (esState impl) >>= \case
         Finished _ -> pure ()
-        _ -> failSink sink (toException (ErrorCall "Stream ended without a terminal event"))
+        _ -> failSink sink (toException (ErrorCall "流结束时未收到终止事件"))
       Left exception -> failSink sink exception
   pure stream
 
@@ -232,11 +232,11 @@ awaitStartWith (EventStream impl) = atomically $
   startEvent >>= \case
     EvStart message -> pure (Right (message, EventStream impl))
     EvError _ message -> pure (Left message)
-    other -> throwSTM (protocolViolation "before start" other)
+    other -> throwSTM (protocolViolation "流开始前" other)
   where
     startEvent = readTQueue (esQueue impl) `orElse` do
       _ <- finishedOutcome impl
-      throwSTM (ErrorCall "Stream ended before its start could be read")
+      throwSTM (ErrorCall "流已结束，无法读取开始事件")
 
 -- | 等待下一个更新或结束事件。终止事件已被别处读走时，返回同一个结局，不再阻塞。
 awaitNext :: EventStream 'Open -> IO OpenStep
@@ -245,13 +245,13 @@ awaitNext (EventStream impl) = atomically $
     Just (EvBlock block) -> pure (BlockUpdate block)
     Just (EvDone reason message) -> pure (StreamEnded (StreamDone reason message))
     Just (EvError reason message) -> pure (StreamEnded (StreamError reason message))
-    Just other -> throwSTM (protocolViolation "after start" other)
+    Just other -> throwSTM (protocolViolation "流开始后" other)
     Nothing -> StreamEnded <$> finishedOutcome impl
 
 -- 如果调用方多次使用同一个消费端的旧阶段，就可能把后续事件当成 start。
 protocolViolation :: String -> StreamEvent -> ErrorCall
 protocolViolation where_ event =
-  ErrorCall ("Invalid stream event " <> T.unpack (streamEventName event) <> " " <> where_)
+  ErrorCall (where_ <> "收到无效事件：" <> T.unpack (streamEventName event))
 
 finishedOutcome :: EventStreamImpl -> STM StreamOutcome
 finishedOutcome impl = readTVar (esState impl) >>= \case

@@ -122,7 +122,7 @@ exchangeToken fetch signal baseUrl config = do
   requireSecureTokenEndpoint baseUrl
   jwt <- readIdentityToken (fcIdentityTokenFile config)
   if T.length jwt > maxAssertionChars
-    then throwIO (WorkloadIdentityError ("Identity token is " <> T.pack (show ((T.length jwt + 1023) `div` 1024)) <> " KiB, exceeds the 16 KiB assertion limit"))
+    then throwIO (WorkloadIdentityError ("身份令牌大小为 " <> T.pack (show ((T.length jwt + 1023) `div` 1024)) <> " KiB，超过断言的 16 KiB 上限"))
     else pure ()
   let url = T.dropWhileEnd (== '/') baseUrl <> "/v1/oauth/token"
       body =
@@ -150,7 +150,7 @@ exchangeToken fetch signal baseUrl config = do
     runFetch fetch request `catch` \(e :: SomeException) ->
       case fromException e of
         Just (asyncError :: SomeAsyncException) -> throwIO asyncError
-        Nothing -> throwIO (WorkloadIdentityError ("Failed to reach token endpoint " <> url <> ": " <> T.pack (displayException e)))
+        Nothing -> throwIO (WorkloadIdentityError ("无法访问令牌端点 " <> url <> "：" <> T.pack (displayException e)))
   text <- readBodyText response
   let status = responseStatusCode response
       requestId = lookup "request-id" (responseHeaderList response)
@@ -160,12 +160,12 @@ exchangeToken fetch signal baseUrl config = do
       let hint
             | status /= 401 = ""
             | otherwise =
-                " Ensure your federation rule matches your identity token. "
-                  <> (if isJust (fcWorkspaceId config) then "" else "If your federation rule is scoped to multiple workspaces, set the ANTHROPIC_WORKSPACE_ID environment variable, the 'workspace_id' config key, or the `workspaceId` option. ")
-                  <> "View your authentication events in the Workload identity page of Claude Console for more details."
+                " 请确认联合身份规则与身份令牌匹配。"
+                  <> (if isJust (fcWorkspaceId config) then "" else "如果该规则适用于多个工作区，请设置 ANTHROPIC_WORKSPACE_ID 环境变量、workspace_id 配置项或 workspaceId 选项。")
+                  <> "详情请在 Claude Console 的工作负载身份页面查看认证事件。"
       throwIO
         ( WorkloadIdentityError
-            ( "Token exchange failed with status "
+            ( "令牌交换失败，HTTP 状态码为 "
                 <> T.pack (show status)
                 <> maybe "" (\rid -> " (request-id " <> rid <> ")") requestId
                 <> ": "
@@ -177,28 +177,28 @@ exchangeToken fetch signal baseUrl config = do
       Right (A.Object object) -> do
         token <- case jsonLookup "access_token" object >>= jsonText of
           Just value | not (T.null value) -> pure value
-          _ -> throwIO (WorkloadIdentityError ("Token endpoint response missing access_token: " <> redactObject object))
+          _ -> throwIO (WorkloadIdentityError ("令牌端点的响应缺少 access_token：" <> redactObject object))
         case jsonLookup "token_type" object >>= jsonText of
           Just tokenType | not (T.null tokenType), T.toLower tokenType /= "bearer" ->
-            throwIO (WorkloadIdentityError ("Token endpoint response: unsupported token_type \"" <> tokenType <> "\" (want Bearer)"))
+            throwIO (WorkloadIdentityError ("令牌端点的响应含有不支持的 token_type「" <> tokenType <> "」，应为 Bearer"))
           _ -> pure ()
         expiresIn <- case jsonLookup "expires_in" object of
           Just value | Just seconds <- jsonDouble value -> pure seconds
           Just (A.String value) | [(seconds, "")] <- reads (T.unpack value) -> pure seconds
-          _ -> throwIO (WorkloadIdentityError ("Token endpoint response missing required fields: " <> redactObject object))
+          _ -> throwIO (WorkloadIdentityError ("令牌端点的响应缺少必填字段：" <> redactObject object))
         now <- realToFrac <$> getPOSIXTime
         pure CachedToken {ctToken = token, ctExpiresAt = now + expiresIn}
-      _ -> throwIO (WorkloadIdentityError ("Token endpoint returned non-JSON response (status " <> T.pack (show status) <> ")"))
+      _ -> throwIO (WorkloadIdentityError ("令牌端点返回的响应不是 JSON 对象（HTTP " <> T.pack (show status) <> "）"))
 
 -- 读身份令牌文件，去掉首尾空白。
 readIdentityToken :: Text -> IO Text
 readIdentityToken path = do
   content <-
     TIO.readFile (T.unpack path) `catch` \(e :: IOException) ->
-      throwIO (WorkloadIdentityError ("Failed to read identity token file at " <> path <> ": " <> T.pack (displayException e)))
+      throwIO (WorkloadIdentityError ("无法读取身份令牌文件 " <> path <> "：" <> T.pack (displayException e)))
   let token = T.strip content
   if T.null token
-    then throwIO (WorkloadIdentityError ("Identity token file at " <> path <> " is empty"))
+    then throwIO (WorkloadIdentityError ("身份令牌文件为空：" <> path))
     else pure token
 
 -- 拒绝会以明文 HTTP 发送断言的端点；本机回环地址允许用于本地开发。
@@ -208,7 +208,7 @@ requireSecureTokenEndpoint baseUrl
   | Just rest <- T.stripPrefix "http://" lower
   , hostOf rest `elem` ["localhost", "127.0.0.1", "::1"] =
       pure ()
-  | otherwise = throwIO (WorkloadIdentityError ("Refusing to send credential over non-https token endpoint \"" <> baseUrl <> "\""))
+  | otherwise = throwIO (WorkloadIdentityError ("拒绝向非 HTTPS 令牌端点发送凭据：" <> baseUrl))
   where
     lower = T.toLower (T.strip baseUrl)
     hostOf rest =
@@ -226,7 +226,7 @@ redactSensitive text = case parseJsonWithRepair text of
   Right _ -> "null"
   Left _
     | T.length text <= maxErrorBodyChars -> text
-    | otherwise -> T.take maxErrorBodyChars text <> "... <" <> T.pack (show (T.length text - maxErrorBodyChars)) <> " more chars>"
+    | otherwise -> T.take maxErrorBodyChars text <> "…（已截去 " <> T.pack (show (T.length text - maxErrorBodyChars)) <> " 个字符）"
   where
     maxErrorBodyChars = 2000
 

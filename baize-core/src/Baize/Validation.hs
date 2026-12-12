@@ -71,7 +71,7 @@ compileToolValidator tool = compileSchema toolCompileOptions (Object (toolParame
 -- | 按名字找到工具，校验调用的参数。返回转换后的参数。
 validateToolCall :: [Tool] -> ToolCall -> Either Text JsonObject
 validateToolCall tools call = case find ((== tcName call) . toolName) tools of
-  Nothing -> Left ("Tool \"" <> tcName call <> "\" not found")
+  Nothing -> Left ("找不到工具「" <> tcName call <> "」")
   Just tool -> validateToolArguments tool call
 
 -- | 按工具的 JSON Schema 校验调用的参数。参数先做类型转换：模型常把数写成 "42"、
@@ -83,7 +83,7 @@ validateToolArguments tool call = case tcArgumentsError call of
     validator <- compileToolValidator tool
     validateToolArgumentsWith validator call
 
--- | 用已经编译好的校验器校验参数。
+-- | 用已经编译好的校验器校验参数。失败时给出路径和原因，不回显收到的整份参数。
 validateToolArgumentsWith :: Validator -> ToolCall -> Either Text JsonObject
 validateToolArgumentsWith validator call = case tcArgumentsError call of
   Just problem -> Left (invalidArguments call problem)
@@ -91,33 +91,31 @@ validateToolArgumentsWith validator call = case tcArgumentsError call of
     Right (Object coerced) -> Right coerced
     -- 只有根 schema 本身不是对象 schema 时，转换才会把参数对象变成别的值；上游原样返回它，
     -- 这里的返回类型是对象，所以按校验失败报告。
-    Right other -> Left (failure [ValidationError "" "type" ("expected object, got " <> kindOf other)])
+    Right other -> Left (failure [ValidationError "" "type" ("需要对象，实际为" <> kindOf other)])
     Left errors -> Left (failure errors)
   where
     received = Object (tcArguments call)
     failure errors =
-      "Validation failed for tool \""
+      "工具「"
         <> tcName call
-        <> "\":\n"
-        <> T.intercalate "\n" ["  - " <> formatValidationPath (errorPath e) <> ": " <> errorMessage e | e <- errors]
-        <> "\n\nReceived arguments:\n"
-        <> jsonStringifyPretty received
+        <> "」的参数校验失败：\n"
+        <> T.intercalate "\n" ["  - " <> formatValidationPath (errorPath e) <> "：" <> errorMessage e | e <- errors]
     kindOf value = case value of
-      Array _ -> "array"
-      String _ -> "string"
-      Number _ -> "number"
-      Bool _ -> "boolean"
-      Null -> "null"
-      Object _ -> "object"
+      Array _ -> "数组"
+      String _ -> "字符串"
+      Number _ -> "数值"
+      Bool _ -> "布尔值"
+      Null -> "空值"
+      Object _ -> "对象"
 
 invalidArguments :: ToolCall -> Text -> Text
-invalidArguments call problem = "Invalid arguments for tool \"" <> tcName call <> "\": " <> problem
+invalidArguments call problem = "工具「" <> tcName call <> "」的参数无效：" <> problem
 
 -- | 校验错误的路径（JSON Pointer）写成模型看到的点分路径：『/edits/0/oldText』写成『edits.0.oldText』，
--- 空路径写成『root』。
+-- 空路径写成「根值」。
 formatValidationPath :: Text -> Text
 formatValidationPath pointer
-  | T.null pointer = "root"
+  | T.null pointer = "根值"
   | otherwise = T.intercalate "." (map unescape (T.splitOn "/" (T.drop 1 pointer)))
   where
     unescape = T.replace "~0" "~" . T.replace "~1" "/"

@@ -190,6 +190,25 @@ tests =
             ]
         , cases "智谱 1308 用量上限不重试" False ["429 {\"code\":\"1308\",\"message\":\"usage limit\"}"]
         , cases "智谱 13080 不是 1308" True ["429 {\"code\":\"13080\"}"]
+        , cases
+            "白泽的中文错误保持可重试"
+            True
+            [ "Anthropic 流结束时未收到 message_stop"
+            , "请求在等待 5 毫秒后超时"
+            , "WebSocket 空闲 50 毫秒后超时"
+            , "提供商停止，原因：MALFORMED_RESPONSE"
+            , "服务端要求等待 20 秒后重试（重试延迟上限为 1 秒）"
+            , "限流错误：Too many tokens"
+            , "服务器内部错误：服务端没有给出原因"
+            ]
+        , cases
+            "白泽的中文错误保持不可重试"
+            False
+            [ "429 已达到 Google AI Ultra 月度用量上限"
+            , "429 模型「gemini」不在 Google AI Ultra 方案内，请选择其他模型。"
+            , "请求已取消"
+            , "提供商停止，原因：MALFORMED_FUNCTION_CALL"
+            ]
         ]
     , testCase "退避延迟有上限" do
         retryDelayMs (RetryPolicy True 0 2000 Nothing) 6 @?= 60000

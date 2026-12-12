@@ -88,9 +88,9 @@ personalizeOpenRouterCatalog fetch catalog context = case credentialKey of
           pure (responseStatusCode response, bytes)
     if
       | status `elem` [401, 403, 404] -> pure catalog
-      | status < 200 || status >= 300 -> failWith ("OpenRouter model list request failed: " <> T.pack (show status))
+      | status < 200 || status >= 300 -> failWith ("请求 OpenRouter 模型列表失败，HTTP 状态码为 " <> T.pack (show status))
       | otherwise -> case A.decodeStrict body >>= A.parseMaybe listEntries of
-          Nothing -> failWith "Invalid OpenRouter model list response"
+          Nothing -> failWith "OpenRouter 返回的模型列表无效"
           Just entries -> pure (concatMap (personalize (Map.fromList [(ormId entry, entry) | entry <- entries])) catalog)
   where
     credentialKey = case refreshCredential context of
@@ -99,9 +99,9 @@ personalizeOpenRouterCatalog fetch catalog context = case credentialKey of
       Nothing -> Nothing
     nonEmpty value = if T.null value then Nothing else Just value
     -- 只要求 data 是数组；其中 id 不是字符串的条目被跳过。
-    listEntries = A.withObject "OpenRouter model list" $ \o -> case KeyMap.lookup "data" o of
+    listEntries = A.withObject "OpenRouter 模型列表" $ \o -> case KeyMap.lookup "data" o of
       Just (A.Array values) -> pure (mapMaybe (A.parseMaybe A.parseJSON) (toList values))
-      _ -> fail "data is not an array"
+      _ -> fail "data 不是数组"
     personalize allowed = \case
       AnyChat (SomeModel model) -> case Map.lookup (modelIdOf model) allowed of
         Nothing -> []

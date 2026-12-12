@@ -105,12 +105,12 @@ streamGoogleVertex model context options =
       fallback <- getProviderEnvValue "GCLOUD_PROJECT" (prEnv base)
       case nonEmpty (gvProject extra) `orElse` fromEnv `orElse` fallback of
         Just project -> pure project
-        Nothing -> failWith "Vertex AI requires a project ID. Set GOOGLE_CLOUD_PROJECT/GCLOUD_PROJECT or pass project in options."
+        Nothing -> failWith "Vertex AI 需要项目编号。请设置 GOOGLE_CLOUD_PROJECT 或 GCLOUD_PROJECT，或在选项中传入 project。"
     resolveLocation extra = do
       fromEnv <- getProviderEnvValue "GOOGLE_CLOUD_LOCATION" (prEnv base)
       case nonEmpty (gvLocation extra) `orElse` fromEnv of
         Just location -> pure location
-        Nothing -> failWith "Vertex AI requires a location. Set GOOGLE_CLOUD_LOCATION or pass location in options."
+        Nothing -> failWith "Vertex AI 需要地区。请设置 GOOGLE_CLOUD_LOCATION 或在选项中传入 location。"
     orElse a b = maybe b Just a
 
 -- | 统一接口：推理等级换算成思考等级或词元预算，没有请求推理时关闭思考。
@@ -155,8 +155,8 @@ vertexUrl modelBaseUrl endpoint modelName = do
        in if T.null trimmed || "{location}" `T.isInfixOf` trimmed then Nothing else Just trimmed
     -- SDK 的 tModel：Vertex 的模型名补成 publishers/{发布者}/models/{模型}。
     modelPath
-      | T.null modelName = Left "model is required and must be a string"
-      | any (`T.isInfixOf` modelName) ["..", "?", "&"] = Left "invalid model parameter"
+      | T.null modelName = Left "model 为必填项，必须是字符串"
+      | any (`T.isInfixOf` modelName) ["..", "?", "&"] = Left "model 参数无效"
       | any (`T.isPrefixOf` modelName) ["publishers/", "projects/", "models/"] = Right modelName
       | otherwise = case T.breakOn "/" modelName of
           (publisher, rest)

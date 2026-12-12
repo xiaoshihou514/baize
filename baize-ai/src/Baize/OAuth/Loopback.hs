@@ -60,7 +60,7 @@ listenLoopback host port handler = do
   addresses <- getAddrInfo (Just hints) (Just (T.unpack host)) (Just (show port))
   address <- case addresses of
     first : _ -> pure first
-    [] -> throwIO (userError ("Cannot resolve " <> T.unpack host))
+    [] -> throwIO (userError ("无法解析主机名：" <> T.unpack host))
   listener <- bracketOnError (socket (addrFamily address) (addrSocketType address) (addrProtocol address)) close $ \sock -> do
     -- 与 Node 一样设置 SO_REUSEADDR：刚关闭的回调端口（TIME_WAIT）可以立刻再次登录使用；
     -- 仍在监听的端口照样绑定失败。

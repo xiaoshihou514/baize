@@ -63,7 +63,7 @@ callbackTimeoutMs :: Int
 callbackTimeoutMs = 10 * 60 * 1000
 
 signInAgain :: Text
-signInAgain = "Your Google AI Ultra plan sign-in is no longer valid. Run /login to sign in again."
+signInAgain = "Google AI Ultra 套餐的登录已失效。请运行 /login 重新登录。"
 
 unpaidServicesTermsUrl :: Text
 unpaidServicesTermsUrl = "https://ai.google.dev/gemini-api/terms#unpaid-services"
@@ -118,7 +118,7 @@ createDpopKey = do
           , jwkY = coordinate y
           , jwkD = coordinate (ECDSA.private_d privateKey)
           }
-    PointO -> failWith "Failed to export DPoP key"
+    PointO -> failWith "无法导出 DPoP 密钥"
   where
     coordinate = base64Url . i2ospOf_ 32
 
@@ -221,7 +221,7 @@ describeTokenError prefix status body =
   failWith
     ( T.strip
         ( prefix
-            <> ": "
+            <> "："
             <> T.pack (show status)
             <> " "
             <> fromMaybe "" (bodyError body)
@@ -234,7 +234,7 @@ describeTokenError prefix status body =
 -- 令牌端点，所以只读声明，不验证签名（OpenID Connect Core 3.1.3.7）。
 checkIdToken :: OAuthRuntime -> Maybe Text -> Text -> Text -> IO ()
 checkIdToken runtime idToken nonce expectedClientId = do
-  token <- maybe (failWith "Google sign-in returned no ID token") pure (presentText idToken)
+  token <- maybe (failWith "Google 登录未返回身份令牌") pure (presentText idToken)
   now <- runtimeNow runtime
   let claims = case T.splitOn "." token of
         _ : payload : _ -> either (const Nothing) Just (decodeBase64Url payload) >>= A.decodeStrict >>= jsonValueObject
@@ -245,7 +245,7 @@ checkIdToken runtime idToken nonce expectedClientId = do
           let issuerOk = stringField "iss" object `elem` [Just "https://accounts.google.com", Just "accounts.google.com"]
               notExpired = fromMaybe 0 (numberField "exp" object) * 1000 > fromIntegral (now - 60_000)
            in issuerOk && stringField "aud" object == Just expectedClientId && stringField "nonce" object == Just nonce && notExpired
-  unless valid (failWith "Google sign-in returned an ID token that failed validation")
+  unless valid (failWith "Google 登录返回的身份令牌未通过验证")
 
 -- 一次登录会话的固定值。
 data Session = Session
@@ -305,13 +305,13 @@ login runtime client interaction = do
           FromCallback credential -> pure credential
           FromManual input -> do
             -- 授权后浏览器被送去的地址（Google 远程主机的 "Option B"）；state 匹配证明它属于这次登录。
-            url <- maybe (failWith "Invalid URL") pure (parseUrl (T.strip input))
-            when (urlQueryParam "state" url /= Just state) (failWith "Sign-in state mismatch")
+            url <- maybe (failWith "网址无效") pure (parseUrl (T.strip input))
+            when (urlQueryParam "state" url /= Just state) (failWith "OAuth 状态参数 state 不匹配")
             case presentText (urlQueryParam "error" url) of
-              Just "access_denied" -> failWith "Sign-in was canceled"
-              Just err -> failWith ("Google sign-in failed: " <> err)
+              Just "access_denied" -> loginCancelled
+              Just err -> failWith ("Google 登录失败：" <> err)
               Nothing -> pure ()
-            code <- maybe (failWith "Missing authorization code") pure (presentText (urlQueryParam "code" url))
+            code <- maybe (failWith "缺少授权码") pure (presentText (urlQueryParam "code" url))
             finish code
   run `finally` callbackClose callback
 
@@ -337,7 +337,7 @@ finishSignIn runtime client code session interaction = do
   case (resultStatus result, presentText (bodyAccessToken body), presentText (bodyRefreshToken body)) of
     (200, Just access, Just refreshToken) -> do
       unless (quotaScope `elem` T.splitOn " " (fromMaybe "" (bodyScope body))) $
-        failWith "Google did not grant access to the Google AI Ultra plan. Try signing in again."
+        failWith "Google 未授予访问 Google AI Ultra 套餐的权限。请重新登录。"
       checkIdToken runtime (bodyIdToken body) (sessionNonce session) (clientId client)
       expires <- accessExpiry runtime body
       pure
@@ -347,7 +347,7 @@ finishSignIn runtime client code session interaction = do
           , oaExpires = expires
           , oaExtra = objectFromList [("dpopKey", A.Object (jwkObject (sessionKey session)))]
           }
-    _ -> describeTokenError "Google sign-in failed" (resultStatus result) body
+    _ -> describeTokenError "Google 登录失败" (resultStatus result) body
 
 refresh :: OAuthRuntime -> GoogleAiUltraClient -> OAuthCredential -> AbortSignal -> IO OAuthCredential
 refresh runtime client credential signal = do
@@ -389,7 +389,7 @@ refresh runtime client credential signal = do
     (status, _)
       -- Google 的文档说这两种是最终的：授权过期（7 天）或被撤销，或者客户端不再被允许使用这个令牌。
       | bodyError body `elem` [Just "invalid_grant", Just "unauthorized_client"] -> failWith signInAgain
-      | otherwise -> describeTokenError "Google token refresh failed" status body
+      | otherwise -> describeTokenError "Google 令牌刷新失败" status body
 
 -- 存储凭据里的 DPoP 密钥。auth.json 从磁盘读来，所以在这里检查形状。
 readDpopKey :: OAuthCredential -> IO EcPrivateJwk

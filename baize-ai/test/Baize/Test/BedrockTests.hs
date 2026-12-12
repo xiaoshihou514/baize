@@ -307,11 +307,11 @@ eventStreamTests =
         encodeMessage [] "{'foo':'bar'}" @?= hex "0000001d00000000fd528c5a7b27666f6f273a27626172277dc3653936"
     , testCase "前导 CRC 不符时以 SDK 的措辞拒绝" do
         let bytes = hex "0000001d00000000fd528c5b7b27666f6f273a27626172277dc3653936"
-        decodeMessage bytes @?= Left "The prelude checksum specified in the message (4250045531) does not match the calculated CRC32 checksum (4250045530)"
+        decodeMessage bytes @?= Left "消息头段声明的校验和（4250045531）与算出的 CRC32 校验和（4250045530）不符"
     , testCase "消息 CRC 不符时以 SDK 的措辞拒绝" do
         let bytes = hex "0000001d00000000fd528c5a7b27666f6f273a27626172277ec3653936"
         case decodeMessage bytes of
-          Left message -> assertBool (T.unpack message) ("The message checksum (" `T.isPrefixOf` message && "did not match the expected value of 3278190902" `T.isSuffixOf` message)
+          Left message -> assertBool (T.unpack message) ("消息校验和（" `T.isPrefixOf` message && "不符，应为 3278190902" `T.isSuffixOf` message)
           Right _ -> assertFailure "期望校验失败"
     , testCase "跨块到达的消息逐条解码，残缺的结尾算出错" do
         let stream = encodeMessage [("a", HeaderString "1")] "x" <> encodeMessage [("a", HeaderString "2")] "y"
@@ -323,7 +323,7 @@ eventStreamTests =
         truncated <- newIORef [B.take 10 stream]
         let nextTruncated = atomicModifyIORef' truncated (\case [] -> ([], B.empty); c : rest -> (rest, c))
         result <- tryText (forEachEventMessage nextTruncated (\_ -> pure True))
-        result @?= Left "Truncated event message received."
+        result @?= Left "收到不完整的事件消息"
     ]
 
 hex :: String -> B.ByteString
@@ -450,11 +450,11 @@ configTests =
         resolveCredentials ambient Nothing fetch neverAborts config >>= (@?= AwsCredentials "AKIDWORK" "secretwork" (Just "tokenwork"))
         resolveCredentials ambient Nothing fetch neverAborts config {ccProfile = Just "proc"} >>= (@?= AwsCredentials "AKIDPROC" "secretproc" Nothing)
         role <- tryText (() <$ resolveCredentials ambient Nothing fetch neverAborts config {ccProfile = Just "role"})
-        assertBool (show role) (either ("uses role_arn" `T.isInfixOf`) (const False) role)
+        assertBool (show role) (either ("使用了 role_arn" `T.isInfixOf`) (const False) role)
         missing <- tryText (() <$ resolveCredentials ambient Nothing fetch neverAborts config {ccProfile = Just "absent"})
-        missing @?= Left "Could not load credentials from any providers"
+        missing @?= Left "无法从任何凭据来源加载凭据"
         noRegion <- tryText (() <$ resolveRegion ambient Nothing config {ccProfile = Just "absent"})
-        noRegion @?= Left "Region is missing"
+        noRegion @?= Left "未设置区域"
     , testCase "容器凭据端点" do
         (fetch, recorded) <- scriptedFetch [FakeResponse 200 [] "{\"AccessKeyId\":\"AKIDECS\",\"SecretAccessKey\":\"s\",\"Token\":\"t\"}"]
         let ambient = fakeAmbient [("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/x"), ("AWS_CONTAINER_AUTHORIZATION_TOKEN", "auth"), ("HOME", "/nonexistent-baize-home")]
@@ -816,7 +816,7 @@ responseTests =
         let options = (baseOptions fetch) {streamOnProviderStreamEvent = Just (\event _ -> modifyIORef' observed (++ [event]))}
         result <- streamBedrockWith testAmbient opus48 (normalizeContext (userContext "hello")) options >>= streamResult
         amStopReason result @?= StopError
-        amErrorMessage result @?= Just "Internal server error: bedrock stream failed"
+        amErrorMessage result @?= Just "服务器内部错误：bedrock stream failed"
         readIORef observed >>= (@?= [A.object [("messageStart", A.object [("role", "assistant")])], A.object [("internalServerException", A.object [("message", "bedrock stream failed")])]])
     , testCase "保留原始停止原因" do
         (stopped, _) <- run opus48 (userContext "hello") id [ok (events [start, stopWith "end_turn"])]
@@ -905,7 +905,7 @@ responseTests =
         assertBool "缓存写入成本" (abs (costCacheWrite (usageCost (amUsage message)) - expected) < 1e-9)
     , testCase "流在停止原因之前结束算出错" do
         (message, _) <- run opus48 (userContext "hi") id [ok (events [start, textDelta 0 "x"])]
-        (amStopReason message, amErrorMessage message) @?= (StopError, Just "Bedrock stream ended without a stop reason")
+        (amStopReason message, amErrorMessage message) @?= (StopError, Just "Bedrock 流结束时未收到停止原因")
         amContent message @?= [AText (TextContent "x" Nothing)]
     , testCase "onResponse 收到原始响应头，空的事件流算出错" do
         responses <- newIORef []
@@ -919,7 +919,7 @@ responseTests =
         map (lookup "x-bifrost-provider" . responseHeaders) seen @?= [Just "bedrock"]
     , testCase "用户角色的 messageStart 被拒绝" do
         (message, _) <- run opus48 (userContext "hi") id [ok (events [("messageStart", A.object [("role", "user")])])]
-        amErrorMessage message @?= Just "Unexpected assistant message start but got user message start instead"
+        amErrorMessage message @?= Just "原本应收到助手消息的开始事件，却收到了用户消息的开始事件"
     ]
   where
     collect stream kinds = collectEvents stream (\event -> modifyIORef' kinds (++ [streamEventName event]))
@@ -940,14 +940,14 @@ errorTests =
     [ testCase "非 2xx：记录状态、错误码与请求 id，错误消息带可读前缀" do
         (message, _) <- run opus48 (userContext "hello") id [validation "The provided model identifier is invalid." requestId]
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just "Validation error: The provided model identifier is invalid."
+        amErrorMessage message @?= Just "校验错误：The provided model identifier is invalid."
         diagnosticDetails "bedrock_response_failure" message @?= Just (A.object [("status", A.Number 400), ("errorCode", "ValidationException"), ("requestId", A.String requestId)])
         case amDiagnostics message of
           Just [diagnostic] -> diagError diagnostic @?= Nothing
           other -> assertFailure (show other)
     , testCase "流中途有模型的异常：带可读前缀，记录错误码与流的请求 id" do
         (message, _) <- run opus48 (userContext "hello") id [streamFailure (exceptionMessage "throttlingException" "Too many requests, please wait.")]
-        amErrorMessage message @?= Just "Throttling error: Too many requests, please wait."
+        amErrorMessage message @?= Just "限流错误：Too many requests, please wait."
         diagnosticDetails "bedrock_response_failure" message @?= Just (A.object [("errorCode", "ThrottlingException"), ("requestId", A.String requestId)])
     , testCase "流中途没有模型的错误：记录错误码" do
         let unmodeled = encodeMessage [(":message-type", HeaderString "error"), (":error-code", HeaderString "ModelStreamErrorException"), (":error-message", HeaderString "Model stream terminated unexpectedly.")] ""
@@ -972,15 +972,15 @@ errorTests =
         diagnosticDetails "bedrock_response_failure" message @?= Just (A.object [("status", A.Number 400)])
     , testCase "没有错误码的响应：不把 Unknown 当错误码，消息带状态与响应体" do
         (message, _) <- run opus48 (userContext "hello") id [FakeResponse 403 [("x-amzn-requestid", requestId)] "<html>Forbidden</html>"]
-        amErrorMessage message @?= Just "Unknown: 403: <html>Forbidden</html>"
+        amErrorMessage message @?= Just "未知的服务错误（Unknown）：403: <html>Forbidden</html>"
         diagnosticDetails "bedrock_response_failure" message @?= Just (A.object [("status", A.Number 403), ("requestId", A.String requestId)])
     , testCase "数据保留模式的错误附上文档链接" do
         (message, _) <- run opus48 (userContext "hello") id [validation "data retention mode 'default' is not available for this model" requestId]
         amErrorMessage message
-          @?= Just "Validation error: data retention mode 'default' is not available for this model See https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html for supported data retention modes."
+          @?= Just "校验错误：data retention mode 'default' is not available for this model 支持的数据保留模式见 https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html"
     , testCase "错误码的规整与 SDK 相同" do
         (message, _) <- run opus48 (userContext "hello") id [FakeResponse 429 [("x-amzn-errortype", "aws.protocoljson#ThrottlingException:http://internal")] "{\"Message\":\"slow down\"}"]
-        amErrorMessage message @?= Just "Throttling error: slow down"
+        amErrorMessage message @?= Just "限流错误：slow down"
     ]
   where
     requestId = "11111111-2222-3333-4444-555555555555"
@@ -1025,7 +1025,7 @@ strictToolFallbackTests =
     , testCase "没有 prefer 的严格工具时不重试" do
         (message, requests) <- runStrict [tool "required" (Just StrictRequire), tool "ordinary" Nothing] id [rejection]
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just ("Validation error: " <> unionLimitMessage)
+        amErrorMessage message @?= Just ("校验错误：" <> unionLimitMessage)
         length requests @?= 1
     , testCase "其他校验错误不重试" do
         (message, requests) <- runStrict [tool "preferred" (Just StrictPrefer)] id [FakeResponse 400 [("x-amzn-errortype", "ValidationException")] "{\"message\":\"messages: field required\"}"]

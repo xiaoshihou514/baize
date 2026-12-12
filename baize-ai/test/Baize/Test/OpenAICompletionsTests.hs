@@ -387,7 +387,7 @@ requestTests =
         model <- asCompletions "openai" "gpt-4o-mini"
         captured <- direct defaultBody model hi (setBase \b -> b {prApiKey = Nothing})
         amStopReason (capMessage captured) @?= StopError
-        amErrorMessage (capMessage captured) @?= Just "No API key for provider: openai"
+        amErrorMessage (capMessage captured) @?= Just "未设置 API 密钥，提供商：openai"
         length (capRequests captured) @?= 0
     , testCase "请求头里有 authorization 时不需要密钥" do
         model <- asCompletions "openai" "gpt-4o-mini"
@@ -403,7 +403,7 @@ requestTests =
     , testCase "被抑制的认证头不算已配置" do
         model <- asCompletions "openai" "gpt-4o-mini"
         captured <- direct defaultBody model hi (setBase \b -> b {prApiKey = Nothing, prHeaders = Just (ProviderHeaders [("Authorization", Just "Bearer upstream"), ("authorization", Nothing)])})
-        amErrorMessage (capMessage captured) @?= Just "No API key for provider: openai"
+        amErrorMessage (capMessage captured) @?= Just "未设置 API 密钥，提供商：openai"
         length (capRequests captured) @?= 0
     , testCase "compat.vllmPriority 作为顶层 priority 发送" do
         model <- asCompletions "openai" "gpt-4o-mini"
@@ -432,7 +432,7 @@ requestTests =
         amErrorMessage message2 @?= Just "500 upstream exploded"
         (fetch3, _) <- fakeFetch 400 [] ["{\"detail\":\"x\"}"]
         message3 <- streamOpenAICompletions model hi (directOptions fetch3) >>= streamResult
-        amErrorMessage message3 @?= Just "400 status code (no body)"
+        amErrorMessage message3 @?= Just "400 状态码（无响应体）"
     , testCase "流里带 error 的事件结束回复并附上 metadata.raw" do
         model <- asCompletions "openai" "gpt-4o-mini"
         captured <- direct [rawSse ["{\"error\":{\"message\":\"Provider returned error\",\"code\":502,\"metadata\":{\"raw\":\"upstream timeout\"}}}"]] model hi id
@@ -572,7 +572,7 @@ retryTests =
         message <- streamOpenAICompletions retryModel hi (setBase (\b -> b {prMaxRetries = Just 2, prMaxRetryDelayMs = Just 1000}) (directOptions fetch)) >>= streamResult
         amStopReason message @?= StopError
         let err = fromMaybe "" (amErrorMessage message)
-        assertBool (T.unpack err) ("Server requested 277403s retry delay (max: 1s)" `T.isInfixOf` err)
+        assertBool (T.unpack err) ("服务端要求等待 277403 秒后重试（重试延迟上限为 1 秒）" `T.isInfixOf` err)
         assertBool (T.unpack err) ("rate limited" `T.isInfixOf` err)
         readIORef count >>= (@?= 1)
     ]
@@ -730,19 +730,19 @@ stopReasonTests =
         let message = capMessage captured
         amStopReason message @?= StopError
         amRawStopReason message @?= Just "content_filter"
-        amErrorMessage message @?= Just "Provider finish_reason: content_filter"
+        amErrorMessage message @?= Just "提供商的 finish_reason：content_filter"
         isRetryableAssistantError message @?= False
     , testCase "finish_reason 为 error 的流可以重试（#12206）" do
         captured <- direct [sseBody [nativeChunk [] (Just "error") Nothing]] openAIModel hello id
         let message = capMessage captured
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just "Provider finish_reason: error"
+        amErrorMessage message @?= Just "提供商的 finish_reason：error"
         isRetryableAssistantError message @?= True
     , testCase "非标准的 finish_reason 变成错误" do
         model <- catalogModel "zai" "glm-5.2"
         captured <- simple [sseBody [chunkWith [("content", "partial")] Nothing, chunkWith [] (Just "network_error")]] model hi id
         amStopReason (capMessage captured) @?= StopError
-        amErrorMessage (capMessage captured) @?= Just "Provider finish_reason: network_error"
+        amErrorMessage (capMessage captured) @?= Just "提供商的 finish_reason：network_error"
     , testCase "OpenRouter：成功的 finish_reason 后面的 native 原因只记录，有文字的一轮不变（#12407）" do
         captured <- direct [sseBody [nativeChunk [("content", "Done.")] Nothing Nothing, nativeChunk [] (Just "stop") (Just "MALFORMED_RESPONSE")]] openRouterGemini hello id
         let message = capMessage captured
@@ -754,7 +754,7 @@ stopReasonTests =
         let message = capMessage captured
         amStopReason message @?= StopError
         amRawStopReason message @?= Just "stop.MALFORMED_RESPONSE"
-        amErrorMessage message @?= Just "OpenRouter returned an empty response (native_finish_reason: MALFORMED_RESPONSE)"
+        amErrorMessage message @?= Just "OpenRouter 返回了空响应（native_finish_reason：MALFORMED_RESPONSE）"
         isRetryableAssistantError message @?= True
     , testCase "OpenRouter：malformed_response 不区分大小写，只有空白的文字不算输出" do
         captured <- direct [sseBody [nativeChunk [("content", "  ")] Nothing Nothing, nativeChunk [] (Just "stop") (Just "malformed_response")]] openRouterGemini hello id
@@ -775,12 +775,12 @@ stopReasonTests =
         captured <- direct [sseBody [nativeChunk [] (Just "error") (Just "MALFORMED_FUNCTION_CALL")]] openRouterGemini hello id
         let message = capMessage captured
         amRawStopReason message @?= Just "error.MALFORMED_FUNCTION_CALL"
-        amErrorMessage message @?= Just "Provider finish_reason: error (native_finish_reason: MALFORMED_FUNCTION_CALL)"
+        amErrorMessage message @?= Just "提供商的 finish_reason：error (native_finish_reason: MALFORMED_FUNCTION_CALL)"
         isRetryableAssistantError message @?= True
     , testCase "OpenRouter：后面只重复 finish_reason 的块保留 native 原因" do
         captured <- direct [sseBody [nativeChunk [] (Just "error") (Just "MALFORMED_FUNCTION_CALL"), nativeChunk [] (Just "error") Nothing]] openRouterGemini hello id
         amRawStopReason (capMessage captured) @?= Just "error.MALFORMED_FUNCTION_CALL"
-        amErrorMessage (capMessage captured) @?= Just "Provider finish_reason: error (native_finish_reason: MALFORMED_FUNCTION_CALL)"
+        amErrorMessage (capMessage captured) @?= Just "提供商的 finish_reason：error (native_finish_reason: MALFORMED_FUNCTION_CALL)"
     , testCase "OpenRouter：与 finish_reason 相同的 native 原因不重复" do
         captured <- direct [sseBody [nativeChunk [] (Just "stop") (Just "stop")]] openRouterGemini hello id
         amRawStopReason (capMessage captured) @?= Just "stop"
@@ -805,7 +805,7 @@ stopReasonTests =
         model <- asCompletions "openai" "gpt-4o-mini"
         captured <- simple [sseBody [chunkWith [("content", "partial answer")] Nothing, chunkWith [("content", "partial answer")] Nothing]] model hi id
         amStopReason (capMessage captured) @?= StopError
-        amErrorMessage (capMessage captured) @?= Just "Stream ended without finish_reason"
+        amErrorMessage (capMessage captured) @?= Just "流结束时未收到 finish_reason"
     , testCase "compat 关闭 finish_reason 时接受没有它的流" do
         model <- withCompat (compatWith \c -> c {ocSupportsFinishReason = Just False}) <$> asCompletions "openai" "gpt-4o-mini"
         captured <- simple [sseBody [chunkWith [("content", "complete answer")] Nothing]] model hi id
@@ -1045,7 +1045,7 @@ reasoningOpaqueTests =
         captured <- direct [rawSse [rawChunk m "{\"reasoning_text\":\"Plan.\"}" Nothing, rawChunk m "{\"reasoning_opaque\":\"opaque-1\"}" Nothing]] copilotGemini (contextOf Nothing [] [readTool]) id
         let message = capMessage captured
         amStopReason message @?= StopError
-        assertBool "错误消息" ("Stream ended without finish_reason" `T.isInfixOf` fromMaybe "" (amErrorMessage message))
+        assertBool "错误消息" ("流结束时未收到 finish_reason" `T.isInfixOf` fromMaybe "" (amErrorMessage message))
         take 1 (amContent message) @?= [thinking "Plan." (Just "{\"field\":\"reasoning_text\",\"reasoning_opaque\":\"opaque-1\"}")]
     , testCase "不向另一个模型回放 reasoning_opaque" do
         let m = "gemini-test"
@@ -1553,7 +1553,7 @@ toolChoiceTests =
         let tool = preferStrictTool {toolConstrainedSampling = Just (JsonSchemaStrict StrictRequire)}
         captured <- simple defaultBody (localModel "local-model") (contextOf Nothing [user "Call ping"] [tool]) id
         amStopReason (capMessage captured) @?= StopError
-        amErrorMessage (capMessage captured) @?= Just "Tool \"ping\" requires JSON-schema constrained sampling, but strict tools are unsupported."
+        amErrorMessage (capMessage captured) @?= Just "工具「ping」要求按 JSON Schema 约束采样，但提供商不支持严格工具模式"
     , testCase "语法约束工具作为 custom 工具发送，流式输入写进参数" do
         let grammarTool =
               (mkTool "apply" "Apply a patch" (objectSchema [("patch", stringType)] []))

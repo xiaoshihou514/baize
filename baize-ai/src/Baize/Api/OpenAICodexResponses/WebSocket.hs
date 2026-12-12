@@ -87,7 +87,7 @@ type WebSocketConnector = Text -> [(Text, Text)] -> IO CodexSocket
 -- | 用 websockets（ws://）与 wuss（wss://）建立连接。接收在后台线程里进行。
 defaultWebSocketConnector :: WebSocketConnector
 defaultWebSocketConnector url headers = do
-  (secure, host, port, path) <- maybe (failWith ("Invalid WebSocket URL: " <> url)) pure (parseWebSocketUrl url)
+  (secure, host, port, path) <- maybe (failWith ("WebSocket 地址无效：" <> url)) pure (parseWebSocketUrl url)
   events <- newTQueueIO
   open <- newTVarIO True
   opened <- newEmptyMVar
@@ -164,7 +164,7 @@ connectWebSocket connector url headers signal connectTimeoutMs = do
     Right (Right socket) -> pure socket
     Right (Left err) -> throwIO err
     Left (Just reason) -> throwIO reason
-    Left Nothing -> failWith ("WebSocket connect timeout after " <> T.pack (show timeoutMs) <> "ms")
+    Left Nothing -> failWith ("WebSocket 连接在等待 " <> T.pack (show timeoutMs) <> " 毫秒后超时")
 
 -- | 关闭连接，忽略错误。
 closeSocketSilently :: CodexSocket -> Int -> Text -> IO ()
@@ -197,14 +197,14 @@ drainSocketEvents socket = do
     Just (SocketMessage _) -> drainSocketEvents socket
     _ -> pure ()
 
--- | 关闭事件的说明，形如 "WebSocket closed 1006 reason"。
+-- | 关闭事件的说明；对端给出的关闭原因保持原样。
 closeEventMessage :: Maybe Int -> Maybe Text -> Text
-closeEventMessage code reason = T.strip ("WebSocket closed" <> codeText <> reasonText)
+closeEventMessage code reason = T.strip ("WebSocket 连接已关闭" <> codeText <> reasonText)
   where
     codeText = maybe "" (\value -> " " <> T.pack (show value)) code
     reasonText = case reason of
       Just value | not (T.null value) -> " " <> value
-      _ | code == Just 1009 -> " message too big"
+      _ | code == Just 1009 -> " 消息过大"
       _ -> ""
 
 -- 缓存

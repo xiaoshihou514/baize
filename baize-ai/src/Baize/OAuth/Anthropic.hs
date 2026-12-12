@@ -76,7 +76,7 @@ anthropicOAuthWith runtime =
         case method of
           "copy_code" -> loginCopyCode runtime interaction
           "browser" -> loginBrowser runtime interaction
-          other -> failWith ("Unknown Anthropic login method: " <> other)
+          other -> failWith ("未知的 Anthropic 登录方式：" <> other)
     , oauthRefresh = \credential signal -> refreshToken runtime (oaRefresh credential) signal
     , oauthToAuth = \credential -> pure emptyModelAuth {authApiKey = Just (oaAccess credential)}
     }
@@ -129,11 +129,11 @@ loginBrowser runtime interaction = do
           FromManual input -> do
             let parsed = parseAuthorizationInput input
             case presentText (inputState parsed) of
-              Just state | state /= verifier -> failWith "OAuth state mismatch"
+              Just state | state /= verifier -> failWith "OAuth 状态参数 state 不匹配"
               _ -> pure ()
             pure (inputCode parsed, maybe verifier id (inputState parsed))
         case presentText code of
-          Nothing -> failWith "Missing authorization code"
+          Nothing -> failWith "缺少授权码"
           Just presentCode -> do
             providerNotify interaction (AuthProgress "Exchanging authorization code for tokens...")
             exchangeAuthorizationCode runtime presentCode state verifier redirect (providerSignal interaction)
@@ -152,10 +152,10 @@ loginCopyCode runtime interaction = do
       (AuthPrompt (PromptManualCode "Paste the code Anthropic shows after you sign in:" (Just "code#state")) (Just (providerSignal interaction)))
   let parsed = parseAuthorizationInput input
   case presentText (inputState parsed) of
-    Just state | state /= verifier -> failWith "OAuth state mismatch"
+    Just state | state /= verifier -> failWith "OAuth 状态参数 state 不匹配"
     _ -> pure ()
   case presentText (inputCode parsed) of
-    Nothing -> failWith "Missing authorization code"
+    Nothing -> failWith "缺少授权码"
     Just code -> do
       providerNotify interaction (AuthProgress "Exchanging authorization code for tokens...")
       exchangeAuthorizationCode runtime code (maybe verifier id (inputState parsed)) verifier copyCodeRedirectUri (providerSignal interaction)
@@ -170,7 +170,7 @@ postJson runtime url body signal = do
     then pure response
     else
       failWith
-        ( "HTTP request failed. status="
+        ( "HTTP 请求失败：status="
             <> T.pack (show (oauthStatus response))
             <> "; url="
             <> url
@@ -180,19 +180,19 @@ postJson runtime url body signal = do
 
 -- 上游 formatErrorDetails 的近似：错误名与消息。Haskell 的异常没有调用栈与 errno，不附带。
 formatErrorDetails :: SomeException -> Text
-formatErrorDetails e = "Error: " <> formatThrownValue e
+formatErrorDetails e = "错误：" <> formatThrownValue e
 
 -- 令牌端点的响应：access_token、refresh_token 与 expires_in。字段缺失按无效 JSON 处理。
 parseTokenResponse :: OAuthResponse -> Either Text (Text, Text, Double)
 parseTokenResponse response = case A.eitherDecodeStrict (oauthBody response) of
-  Left err -> Left ("SyntaxError: " <> T.pack err)
+  Left err -> Left ("语法错误：" <> T.pack err)
   Right value -> case value of
     A.Object object
       | Just access <- stringField "access_token" object
       , Just refresh <- stringField "refresh_token" object
       , Just expiresIn <- numberField "expires_in" object ->
           Right (access, refresh, expiresIn)
-    _ -> Left "TypeError: token response is missing access_token, refresh_token or expires_in"
+    _ -> Left "令牌响应缺少有效的 access_token、refresh_token 或 expires_in 字段"
 
 credentialFromToken :: OAuthRuntime -> (Text, Text, Double) -> IO OAuthCredential
 credentialFromToken runtime (access, refresh, expiresIn) = do
@@ -224,7 +224,7 @@ exchangeAuthorizationCode runtime code state verifier redirect signal = do
       >>= either
         ( \e ->
             failWith
-              ( "Token exchange request failed. url="
+              ( "令牌交换请求失败：url="
                   <> tokenUrl
                   <> "; redirect_uri="
                   <> redirect
@@ -236,7 +236,7 @@ exchangeAuthorizationCode runtime code state verifier redirect signal = do
   case parseTokenResponse response of
     Right token -> credentialFromToken runtime token
     Left details ->
-      failWith ("Token exchange returned invalid JSON. url=" <> tokenUrl <> "; body=" <> responseText response <> "; details=" <> details)
+      failWith ("令牌交换返回了无效的 JSON：url=" <> tokenUrl <> "; body=" <> responseText response <> "; details=" <> details)
 
 refreshToken :: OAuthRuntime -> Text -> AbortSignal -> IO OAuthCredential
 refreshToken runtime refresh signal = do
@@ -252,9 +252,9 @@ refreshToken runtime refresh signal = do
           signal
       )
       >>= either
-        (\e -> failWith ("Anthropic token refresh request failed. url=" <> tokenUrl <> "; details=" <> formatErrorDetails e))
+        (\e -> failWith ("Anthropic 令牌刷新请求失败：url=" <> tokenUrl <> "; details=" <> formatErrorDetails e))
         pure
   case parseTokenResponse response of
     Right token -> credentialFromToken runtime token
     Left details ->
-      failWith ("Anthropic token refresh returned invalid JSON. url=" <> tokenUrl <> "; body=" <> responseText response <> "; details=" <> details)
+      failWith ("Anthropic 令牌刷新返回了无效的 JSON：url=" <> tokenUrl <> "; body=" <> responseText response <> "; details=" <> details)

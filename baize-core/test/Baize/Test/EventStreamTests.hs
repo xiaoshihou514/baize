@@ -99,7 +99,7 @@ tests =
         stream <- streamWith "a" "p" "m" (\_ -> throwIO (Aborted Nothing))
         result <- awaitStart stream >>= expectSetupFailed
         amStopReason result @?= StopAborted
-        amErrorMessage result @?= Just "Request was aborted"
+        amErrorMessage result @?= Just "请求已取消"
     , testCase "给最终消息计时：从流的创建算起" $ do
         stream <-
           streamWith "a" "p" "m" $ \sink0 -> do

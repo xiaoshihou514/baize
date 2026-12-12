@@ -56,31 +56,31 @@ tests =
             makeStrictJsonSchema parameters @?= Left (UnsupportedStrictSchema reason)
             resolveJsonSchemaStrictSampling (tool parameters (Just (JsonSchemaStrict StrictPrefer))) True Nothing @?= Right False
             case resolveJsonSchemaStrictSampling (tool parameters (Just (JsonSchemaStrict StrictRequire))) True Nothing of
-              Left message -> assertBool (T.unpack message) (reason `T.isInfixOf` message && "Tool \"sample_tool\" requires JSON-schema constrained sampling" `T.isPrefixOf` message)
+              Left message -> assertBool (T.unpack message) (reason `T.isInfixOf` message && "工具「sample_tool」要求按 JSON Schema 约束采样" `T.isPrefixOf` message)
               Right _ -> assertFailure "应当失败"
         | (parameters, reason) <-
-            [ (object "{\"type\":\"object\",\"properties\":{\"metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{\"type\":\"string\"}}},\"required\":[\"metadata\"]}", "schema-valued or true additionalProperties is unsupported")
-            , (object "{\"allOf\":[{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}}},{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"number\"}}}]}", "allOf schemas are unsupported")
-            , (object "{\"type\":\"object\",\"properties\":{\"value\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"nested\":{\"type\":\"string\"}}},{\"type\":\"null\"}]}},\"required\":[\"value\"]}", "object and array unions are unsupported")
-            , (object "{\"type\":\"object\",\"properties\":{\"child\":{\"$ref\":\"https://example.com/child.json\"}},\"required\":[\"child\"]}", "$ref schemas are unsupported")
-            , (object "{\"type\":\"object\",\"properties\":{\"commandArguments\":{\"type\":\"array\",\"items\":{}}}}", "schemas without a type are unsupported")
-            , (object "{\"type\":\"object\",\"properties\":{\"value\":{\"description\":\"Any JSON value\"}},\"required\":[\"value\"]}", "schemas without a type are unsupported")
-            , (object "{\"type\":\"object\",\"properties\":{\"mode\":{\"const\":\"fast\"}},\"required\":[\"mode\"]}", "schemas without a type are unsupported")
+            [ (object "{\"type\":\"object\",\"properties\":{\"metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{\"type\":\"string\"}}},\"required\":[\"metadata\"]}", "additionalProperties 不得为模式或 true")
+            , (object "{\"allOf\":[{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}}},{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"number\"}}}]}", "不支持带有 allOf 的模式")
+            , (object "{\"type\":\"object\",\"properties\":{\"value\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"nested\":{\"type\":\"string\"}}},{\"type\":\"null\"}]}},\"required\":[\"value\"]}", "不支持包含对象或数组的联合类型")
+            , (object "{\"type\":\"object\",\"properties\":{\"child\":{\"$ref\":\"https://example.com/child.json\"}},\"required\":[\"child\"]}", "不支持带有 $ref 的模式")
+            , (object "{\"type\":\"object\",\"properties\":{\"commandArguments\":{\"type\":\"array\",\"items\":{}}}}", "不支持未声明类型的模式")
+            , (object "{\"type\":\"object\",\"properties\":{\"value\":{\"description\":\"Any JSON value\"}},\"required\":[\"value\"]}", "不支持未声明类型的模式")
+            , (object "{\"type\":\"object\",\"properties\":{\"mode\":{\"const\":\"fast\"}},\"required\":[\"mode\"]}", "不支持未声明类型的模式")
             ]
         ]
     , testCase "其他不支持的情形" do
-        makeStrictJsonSchema (object "{\"type\":\"string\"}") @?= Left (UnsupportedStrictSchema "root schema must have type object")
-        makeStrictJsonSchema (object "{\"type\":\"object\",\"properties\":{\"a\":true}}") @?= Left (UnsupportedStrictSchema "boolean schemas are unsupported")
-        makeStrictJsonSchema (object "{\"type\":\"array\",\"items\":[{\"type\":\"string\"}]}") @?= Left (UnsupportedStrictSchema "tuple schemas are unsupported")
-        makeStrictJsonSchema (object "{\"type\":\"object\",\"required\":[\"x\"]}") @?= Left (UnsupportedStrictSchema "required contains an unknown property")
-        makeStrictJsonSchema (object "{\"type\":\"string\",\"properties\":{}}") @?= Left (UnsupportedStrictSchema "properties require type object")
-        makeStrictJsonSchema (object "{\"anyOf\":[]}") @?= Left (UnsupportedStrictSchema "anyOf must contain at least one schema")
+        makeStrictJsonSchema (object "{\"type\":\"string\"}") @?= Left (UnsupportedStrictSchema "根模式的类型必须为 object")
+        makeStrictJsonSchema (object "{\"type\":\"object\",\"properties\":{\"a\":true}}") @?= Left (UnsupportedStrictSchema "不支持布尔模式")
+        makeStrictJsonSchema (object "{\"type\":\"array\",\"items\":[{\"type\":\"string\"}]}") @?= Left (UnsupportedStrictSchema "不支持元组模式")
+        makeStrictJsonSchema (object "{\"type\":\"object\",\"required\":[\"x\"]}") @?= Left (UnsupportedStrictSchema "required 包含未声明的字段")
+        makeStrictJsonSchema (object "{\"type\":\"string\",\"properties\":{}}") @?= Left (UnsupportedStrictSchema "只有 object 类型可以声明 properties")
+        makeStrictJsonSchema (object "{\"anyOf\":[]}") @?= Left (UnsupportedStrictSchema "anyOf 必须包含至少一个模式")
         makeStrictJsonSchemaWith (Just (\k _ -> k == "format")) (object "{\"type\":\"object\",\"properties\":{\"d\":{\"type\":\"string\",\"format\":\"date\"}}}")
-          @?= Left (UnsupportedStrictSchema "format: \"date\" is unsupported")
+          @?= Left (UnsupportedStrictSchema "不支持 format: \"date\"")
     , testCase "不支持严格模式的提供商" do
         resolveJsonSchemaStrictSampling (tool payloadSchema (Just (JsonSchemaStrict StrictPrefer))) False Nothing @?= Right False
         resolveJsonSchemaStrictSampling (tool payloadSchema (Just (JsonSchemaStrict StrictRequire))) False Nothing
-          @?= Left "Tool \"sample_tool\" requires JSON-schema constrained sampling, but strict tools are unsupported."
+          @?= Left "工具「sample_tool」要求按 JSON Schema 约束采样，但提供商不支持严格工具模式"
         resolveJsonSchemaStrictSampling (tool payloadSchema Nothing) True Nothing @?= Right False
         prefersJsonSchemaStrictSampling (tool payloadSchema (Just (JsonSchemaStrict StrictPrefer))) @?= True
         prefersJsonSchemaStrictSampling (tool payloadSchema (Just (JsonSchemaStrict StrictRequire))) @?= False
@@ -92,15 +92,15 @@ tests =
         let regex = tool payloadSchema (Just (GrammarConstrained [(OpenAILark, "  "), (OpenAIRegex, "[a-z]+")]))
         resolveGrammarConstrainedSampling regex True @?= Right (Just (GrammarConstrainedSampling OpenAIRegex "[a-z]+" "payload"))
         resolveGrammarConstrainedSampling (tool payloadSchema (Just (GrammarConstrained []))) True
-          @?= Left "Tool \"sample_tool\" cannot use grammar constrained sampling: no supported grammar variant was provided."
+          @?= Left "工具「sample_tool」无法按语法约束采样：未提供受支持的语法形式"
         resolveGrammarConstrainedSampling (tool payloadSchema (Just (JsonSchemaStrict StrictPrefer))) True @?= Right Nothing
     , testCase "语法约束要求恰好一个必需的字符串属性" do
         let grammar = Just (GrammarConstrained [(OpenAILark, "start: /x/")])
             failure schema = resolveGrammarConstrainedSampling (tool (object schema) grammar) True
-        failure "{\"type\":\"array\"}" @?= Left "Tool \"sample_tool\" cannot use grammar constrained sampling: grammar constrained sampling requires an object parameter schema."
-        failure "{\"type\":\"object\",\"required\":[\"a\",\"b\"]}" @?= Left "Tool \"sample_tool\" cannot use grammar constrained sampling: grammar constrained sampling requires exactly one required string property."
-        failure "{\"type\":\"object\",\"required\":[\"a\"]}" @?= Left "Tool \"sample_tool\" cannot use grammar constrained sampling: grammar constrained sampling requires a properties entry for a."
-        failure "{\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"number\"}}}" @?= Left "Tool \"sample_tool\" cannot use grammar constrained sampling: grammar constrained sampling property a must have type string."
+        failure "{\"type\":\"array\"}" @?= Left "工具「sample_tool」无法按语法约束采样：参数模式必须是对象"
+        failure "{\"type\":\"object\",\"required\":[\"a\",\"b\"]}" @?= Left "工具「sample_tool」无法按语法约束采样：参数模式必须恰好有一个必填字符串字段"
+        failure "{\"type\":\"object\",\"required\":[\"a\"]}" @?= Left "工具「sample_tool」无法按语法约束采样：properties 中必须声明字段「a」"
+        failure "{\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"number\"}}}" @?= Left "工具「sample_tool」无法按语法约束采样：字段「a」的类型必须为 string"
     , testCase "各语法工具的输入属性" do
         let grammarTool = tool payloadSchema (Just (GrammarConstrained [(OpenAILark, "start: /x/")]))
             other = (tool payloadSchema Nothing) {toolName = "other"}
@@ -108,23 +108,23 @@ tests =
         createGrammarToolInputProperties [grammarTool, other] False @?= Right Map.empty
     , testCase "语法工具调用的输入必须是字符串" do
         getGrammarToolInput "sample_tool" (object "{\"payload\":\"abc\"}") "payload" @?= Right "abc"
-        getGrammarToolInput "sample_tool" (object "{}") "payload" @?= Left "Grammar tool call \"sample_tool\" requires argument \"payload\" to be a string."
-        getGrammarToolInput "sample_tool" (object "{\"payload\":42}") "payload" @?= Left "Grammar tool call \"sample_tool\" requires argument \"payload\" to be a string."
+        getGrammarToolInput "sample_tool" (object "{}") "payload" @?= Left "语法工具调用「sample_tool」的参数「payload」必须是字符串"
+        getGrammarToolInput "sample_tool" (object "{\"payload\":42}") "payload" @?= Left "语法工具调用「sample_tool」的参数「payload」必须是字符串"
     , testCase "语法输入的 JSON 增量只追加" do
         (buffer1, first) <- expectRight (appendGrammarToolInputJsonDelta emptyGrammarToolInputJsonBuffer "payload" "a\"")
         (buffer2, second) <- expectRight (closeGrammarToolInputJson buffer1 "payload" (Just "a\"\nb"))
         json (maybe "" id first <> maybe "" id second) @?= json "{\"payload\":\"a\\\"\\nb\"}"
         fmap snd (closeGrammarToolInputJson buffer2 "payload" (Just "a\"\nb")) @?= Right Nothing
         fmap snd (closeGrammarToolInputJson buffer2 "payload" (Just "changed"))
-          @?= Left "grammar tool input for property \"payload\" changed after it was closed"
+          @?= Left "语法工具字段「payload」的输入结束后又发生变化"
         fmap snd (appendGrammarToolInputJsonDelta buffer2 "payload" "x")
-          @?= Left "grammar tool input for property \"payload\" changed after it was closed"
+          @?= Left "语法工具字段「payload」的输入结束后又发生变化"
         grammarToolInput buffer2 @?= "a\"\nb"
         grammarToolInputClosed buffer2 @?= True
     , testCase "最终输入必须接续已流出的输入" do
         (buffer, _) <- expectRight (appendGrammarToolInputJsonDelta emptyGrammarToolInputJsonBuffer "payload" "abc")
         fmap snd (closeGrammarToolInputJson buffer "payload" (Just "abd"))
-          @?= Left "grammar tool input for property \"payload\" changed non-monotonically"
+          @?= Left "语法工具字段「payload」的最终输入与已收到的前缀不符"
     , testCase "空增量没有文本；没有最终输入时按已流出的输入关闭" do
         (buffer, none) <- expectRight (appendGrammarToolInputJsonDelta emptyGrammarToolInputJsonBuffer "payload" "")
         none @?= Nothing

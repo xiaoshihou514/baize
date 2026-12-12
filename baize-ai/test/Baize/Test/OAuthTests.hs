@@ -307,14 +307,18 @@ callbackServerTests =
         assertBool "重定向地址" ("http://127.0.0.1:" `T.isPrefixOf` redirect && "/callback" `T.isSuffixOf` redirect)
         wrongPath <- httpGet ("http://127.0.0.1:" <> T.pack (show (portOf redirect)) <> "/other")
         pageCode wrongPath @?= 404
+        assertBool "回调路径" ("未找到回调路径。" `T.isInfixOf` pageText wrongPath)
         wrongState <- httpGet (callbackUrl redirect [("code", "c"), ("state", "other")])
         pageCode wrongState @?= 400
         pageType wrongState @?= Just "text/html; charset=utf-8"
-        assertBool "State mismatch" ("State mismatch." `T.isInfixOf` pageText wrongState)
+        mapM_
+          (\fragment -> assertBool (T.unpack fragment) (fragment `T.isInfixOf` pageText wrongState))
+          ["<html lang=\"zh-CN\">", "<title>身份验证失败</title>", "<h1>身份验证失败</h1>", "OAuth 状态参数 state 不匹配。"]
         post <- httpRequest "POST" (callbackUrl redirect [("code", "c"), ("state", "expected-state")])
         pageCode post @?= 404
         missingCode <- httpGet (callbackUrl redirect [("state", "expected-state")])
         pageCode missingCode @?= 400
+        assertBool "授权码" ("缺少授权码。" `T.isInfixOf` pageText missingCode)
         success <- httpGet (callbackUrl redirect [("code", "the-code"), ("state", "expected-state")])
         pageCode success @?= 200
         pageType success @?= Just "text/html; charset=utf-8"
@@ -332,7 +336,7 @@ callbackServerTests =
         withExampleServer (\o -> o {cbComplete = \_ -> throwIO (ErrorCall "token exchange failed")}) $ \server -> do
           failure <- httpGet (callbackUrl (callbackRedirectUri server) [("code", "c"), ("state", "expected-state")])
           pageCode failure @?= 502
-          assertBool "提供商名" ("Example sign-in failed." `T.isInfixOf` pageText failure)
+          assertBool "提供商名" ("Example 登录失败。" `T.isInfixOf` pageText failure)
           assertBool "错误细节" ("token exchange failed" `T.isInfixOf` pageText failure)
           expectFailure "token exchange failed" (callbackWait server)
     , testCase "提供商以错误重定向时等待抛出" $ withExampleServer id $ \server -> do
@@ -340,8 +344,9 @@ callbackServerTests =
           httpGet
             (callbackUrl (callbackRedirectUri server) [("error", "access_denied"), ("error_description", "User denied access"), ("state", "expected-state")])
         pageCode failure @?= 400
+        assertBool "授权失败提示" ("Example 授权失败。" `T.isInfixOf` pageText failure)
         assertBool "描述" ("User denied access" `T.isInfixOf` pageText failure)
-        expectExactFailure "Example authorization failed: User denied access" (callbackWait server)
+        expectExactFailure "Example 授权失败：User denied access" (callbackWait server)
     , testCase "只完成第一个回调" $ do
         started <- newEmptyMVar
         release <- newEmptyMVar
@@ -362,16 +367,20 @@ callbackServerTests =
         callbackWait server >>= (@?= Nothing)
         late <- httpGet (callbackUrl (callbackRedirectUri server) [("code", "c"), ("state", "expected-state")])
         pageCode late @?= 409
+        assertBool "重复回调提示" ("本次登录已处理。" `T.isInfixOf` pageText late)
     , testCase "取消信号与超时让等待抛出" $ do
         controller <- newAbortController
         withExampleServer (\o -> o {cbSignal = Just (controllerSignal controller)}) $ \server -> do
           abort (controllerSignal controller)
-          expectExactFailure "Login cancelled" (callbackWait server)
+          expectExactFailure "登录已取消" (callbackWait server)
         withExampleServer (\o -> o {cbTimeoutMs = Just 10}) $ \server ->
-          expectExactFailure "Example sign-in timed out" (callbackWait server)
+          expectExactFailure "Example 登录超时" (callbackWait server)
         already <- newAbortController
         abort (controllerSignal already)
-        expectExactFailure "Login cancelled" (exampleServer (\o -> o {cbSignal = Just (controllerSignal already)}))
+        expectExactFailure "登录已取消" (exampleServer (\o -> o {cbSignal = Just (controllerSignal already)}))
+    , testCase "回调未完成便关闭时，等待返回中文错误" $ withExampleServer id $ \server -> do
+        callbackClose server
+        expectExactFailure "OAuth 回调服务器已关闭" (callbackWait server)
     , testCase "请求的端口被占用时失败，而不是改用别的端口" $ do
         blocker <- exampleServer id
         let port = portOf (callbackRedirectUri blocker)
@@ -478,7 +487,7 @@ deviceCodeTests =
         controller <- newAbortController
         -- 第一次轮询之后、等待之中触发取消。
         let poll = abort (controllerSignal controller) >> pure (PollPending :: DeviceCodePoll Text)
-        expectExactFailure "Login cancelled" $
+        expectExactFailure "登录已取消" $
           pollDeviceCodeFlow (fakeRuntime fake) (defaultDeviceCodePollOptions (controllerSignal controller) poll) {pollIntervalSeconds = Just 5, pollExpiresInSeconds = Just 30}
     ]
 
@@ -586,7 +595,7 @@ anthropicTests =
                       [SelectOption "browser" "Browser login (default)" Nothing, SelectOption "copy_code" "Copy code login (headless)" Nothing]
                   ]
               )
-    , testCase "取消登录方式的选择时登录取消" $ do
+    , testCase "原样传递外部提示的登录取消错误" $ do
         fake <- newFake march9 [] (\_ -> assertFailure "无请求")
         expectFailure "Login cancelled" $
           oauthLogin (anthropicOAuthWith (fakeRuntime fake)) (interactionWith neverAborts (failingPrompt "Login cancelled") ignoreEvents) defaultLoginOptions
@@ -602,6 +611,14 @@ anthropicTests =
         assertBool "client_id" (isJust (jsonField "client_id" body))
         jsonField "refresh_token" body @?= Just "refresh-token"
         assertBool "没有 scope" (isNothing (jsonField "scope" body))
+    , testCase "刷新响应不能解析时，用中文说明并保留原始解析错误" $ do
+        let body = "not JSON"
+        fake <- newFake march9 [] (\_ -> pure (textReply 200 body))
+        case A.eitherDecodeStrict (TE.encodeUtf8 body) :: Either String A.Value of
+          Right _ -> assertFailure "无效的测试响应不应通过解析"
+          Left err ->
+            expectExactFailure ("Anthropic 令牌刷新返回了无效的 JSON：url=" <> anthropicTokenUrl <> "; body=" <> body <> "; details=语法错误：" <> T.pack err) $
+              oauthRefresh (anthropicOAuthWith (fakeRuntime fake)) (credentialOf "old-access" "old-refresh" 0) neverAborts
     , testCase "经手工提示完成登录，结束后取消提示的信号" . withPortLock $ do
         fake <- newFake march9 [] (routes [(anthropicTokenUrl, \_ -> pure (jsonReply 200 (tokenJson "access" "refresh")))])
         events <- newIORef []
@@ -763,7 +780,8 @@ githubCopilotTests =
                   let Reply status _ body = jsonReply 429 (A.object ["error" A..= ("too many requests" :: Text)])
                   pure (Reply status [("Retry-After", "0")] body)
               | otherwise -> assertFailure "意外的请求"
-        expectFailure "429" (oauthRefresh (githubCopilotOAuthWith (fakeRuntime fake)) (credentialOf "old" "ghu_refresh_token" 0) neverAborts)
+        expectExactFailure "429 Too Many Requests: {\"error\":\"too many requests\"}" $
+          oauthRefresh (githubCopilotOAuthWith (fakeRuntime fake)) (credentialOf "old" "ghu_refresh_token" 0) neverAborts
         readIORef count >>= (@?= 1)
     , testCase "经 device_code 事件报告设备码" $ do
         fake <- newFake march9 [] (copilotLoginRoute (pure (jsonReply 200 (A.object ["data" A..= ([] :: [A.Value])]))) (\_ -> pure emptyReply))
@@ -858,7 +876,7 @@ githubCopilotTests =
               then pure (jsonReply 200 (A.object ["device_code" A..= ("d" :: Text), "user_code" A..= ("ABCD-EFGH" :: Text), "verification_uri" A..= ("$(id>/tmp/pwned)" :: Text), "interval" A..= (1 :: Int), "expires_in" A..= (900 :: Int)]))
               else assertFailure "意外的请求"
         events <- newIORef []
-        expectFailure "Untrusted verification_uri" (copilotLogin fake (\e -> modifyIORef' events (++ [e])))
+        expectExactFailure "设备码响应中的 verification_uri 不可信" (copilotLogin fake (\e -> modifyIORef' events (++ [e])))
         readIORef events >>= (@?= [])
     , testCase "在 device_code 事件之前规范化 verification_uri" $ do
         fake <-
@@ -909,7 +927,7 @@ githubCopilotTests =
               | "/login/device/code" `T.isSuffixOf` sentUrl sent -> pure (jsonReply 200 (deviceCodeJson 5 25))
               | "/login/oauth/access_token" `T.isSuffixOf` sentUrl sent -> replies sent
               | otherwise -> assertFailure "意外的请求"
-        expectFailure "Device flow timed out after one or more slow_down responses" (copilotLogin fake ignoreEvents)
+        expectFailure "收到至少一次 slow_down 响应后，设备码登录超时。" (copilotLogin fake ignoreEvents)
         polls <- requestsTo fake "https://github.com/login/oauth/access_token"
         map sentTime polls @?= [march9 + 5000, march9 + 15000]
     , testCase "toAuth 按令牌的 proxy-ep 与企业域名给出 baseUrl" $ do
@@ -981,12 +999,17 @@ googleTests =
     "Google AI Ultra"
     [ testCase "粘贴的 URL 没有这次登录的 state 时拒绝，且不交换授权码" $ do
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
-        expectFailure "Sign-in state mismatch" (googleLoginWithPastedUrl fake (\redirect _ -> redirect <> "?code=4%2F0Aabc"))
-        expectFailure "Sign-in state mismatch" (googleLoginWithPastedUrl fake (\redirect _ -> redirect <> "?code=4%2F0Aabc&state=someone-else"))
+        expectExactFailure "OAuth 状态参数 state 不匹配" (googleLoginWithPastedUrl fake (\redirect _ -> redirect <> "?code=4%2F0Aabc"))
+        expectExactFailure "OAuth 状态参数 state 不匹配" (googleLoginWithPastedUrl fake (\redirect _ -> redirect <> "?code=4%2F0Aabc&state=someone-else"))
+        requestsOf fake >>= (@?= 0) . length
+    , testCase "粘贴的回调中拒绝访问时报告登录取消" $ do
+        fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
+        expectExactFailure "登录已取消" $
+          googleLoginWithPastedUrl fake (\redirect state -> callbackUrl redirect [("state", state), ("error", "access_denied")])
         requestsOf fake >>= (@?= 0) . length
     , testCase "用应用的客户端交换匹配 URL 里解码后的授权码" $ do
         fake <- newFake march9 [] (\_ -> pure (tokenError "invalid_grant" []))
-        expectFailure "Google sign-in failed: 400 invalid_grant" $
+        expectFailure "Google 登录失败：400 invalid_grant" $
           googleLoginWithPastedUrl fake (\redirect state -> redirect <> "?state=" <> state <> "&code=4%2F0Aabc")
         [sent] <- requestsOf fake
         lookup "code" (formOf sent) @?= Just "4/0Aabc"
@@ -995,7 +1018,7 @@ googleTests =
     , testCase "登录链接之后紧接着显示 Unpaid Services 条款" $ do
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
         events <- newIORef []
-        expectFailure "Sign-in state mismatch" $
+        expectExactFailure "OAuth 状态参数 state 不匹配" $
           oauthLogin
             (createGoogleAiUltraOAuthWith (fakeRuntime fake) googleClient)
             (interactionWith neverAborts (\_ -> pure "http://127.0.0.1/oauth2callback?state=other") (\e -> modifyIORef' events (++ [e])))
@@ -1040,18 +1063,18 @@ googleTests =
         jsonLookup "dpopNonce" (oaExtra next) @?= Just "n2"
     , testCase "invalid_grant 时要求重新登录" $ do
         fake <- newFake march9 [] (\_ -> pure (tokenError "invalid_grant" []))
-        expectFailure "Run /login to sign in again." (oauthRefresh (createGoogleAiUltraOAuthWith (fakeRuntime fake) googleClient) googleCredential neverAborts)
+        expectFailure "请运行 /login 重新登录。" (oauthRefresh (createGoogleAiUltraOAuthWith (fakeRuntime fake) googleClient) googleCredential neverAborts)
     , testCase "unauthorized_client 时要求重新登录" $ do
         fake <- newFake march9 [] (\_ -> pure (tokenError "unauthorized_client" []))
-        expectFailure "Run /login to sign in again." (oauthRefresh (createGoogleAiUltraOAuthWith (fakeRuntime fake) googleClient) googleCredential neverAborts)
+        expectFailure "请运行 /login 重新登录。" (oauthRefresh (createGoogleAiUltraOAuthWith (fakeRuntime fake) googleClient) googleCredential neverAborts)
     , testCase "时钟重试一次后放弃" $ do
         fake <- newFake march9 [] (\_ -> pure (tokenError "invalid_dpop_proof" [("date", serverDate)]))
-        expectFailure "Google token refresh failed: 400 invalid_dpop_proof" $
+        expectFailure "Google 令牌刷新失败：400 invalid_dpop_proof" $
           oauthRefresh (createGoogleAiUltraOAuthWith (fakeRuntime fake) googleClient) googleCredential neverAborts
         requestsOf fake >>= (@?= 2) . length
     , testCase "存储的凭据没有 DPoP 密钥时要求重新登录" $ do
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
-        expectFailure "Run /login to sign in again." $
+        expectFailure "请运行 /login 重新登录。" $
           oauthRefresh (createGoogleAiUltraOAuthWith (fakeRuntime fake) googleClient) (credentialOf "old" "refresh-token" 0) neverAborts
     , testCase "toAuth 给出 Bearer 请求头" $ do
         auth <- oauthToAuth (createGoogleAiUltraOAuthWith defaultOAuthRuntime googleClient) googleCredential
@@ -1126,14 +1149,14 @@ kimiTests =
             [ ("https://auth.kimi.com/api/oauth/device_authorization", \_ -> pure (jsonReply 200 (kimiDeviceJson [])))
             , ("https://auth.kimi.com/api/oauth/token", \_ -> pure (jsonReply 400 (A.object ["error" A..= ("expired_token" :: Text)])))
             ]
-        expectFailure "expired" (oauthLogin (kimiCodingOAuthWith (fakeRuntime fake)) (interactionWith neverAborts noPrompt ignoreEvents) defaultLoginOptions)
+        expectExactFailure "Kimi Code 设备授权已过期。请重新登录。" (oauthLogin (kimiCodingOAuthWith (fakeRuntime fake)) (interactionWith neverAborts noPrompt ignoreEvents) defaultLoginOptions)
     , testCase "用户拒绝时失败" $ do
         fake <-
           newFake july20 [] . routes $
             [ ("https://auth.kimi.com/api/oauth/device_authorization", \_ -> pure (jsonReply 200 (kimiDeviceJson [])))
             , ("https://auth.kimi.com/api/oauth/token", \_ -> pure (jsonReply 400 (A.object ["error" A..= ("access_denied" :: Text)])))
             ]
-        expectFailure "denied" (oauthLogin (kimiCodingOAuthWith (fakeRuntime fake)) (interactionWith neverAborts noPrompt ignoreEvents) defaultLoginOptions)
+        expectExactFailure "Kimi Code 登录被拒绝。" (oauthLogin (kimiCodingOAuthWith (fakeRuntime fake)) (interactionWith neverAborts noPrompt ignoreEvents) defaultLoginOptions)
     , testCase "遵守 KIMI_CODE_OAUTH_HOST 覆盖" $ do
         fake <-
           newFake july20 [("KIMI_CODE_OAUTH_HOST", "https://auth.example.com/")] . routes $
@@ -1171,7 +1194,7 @@ kimiTests =
         requestsOf fake >>= (@?= 2) . length
         readIORef (fakeSleeps fake) >>= (@?= [1000])
         rejecting <- newFake july20 [] (\_ -> pure (jsonReply 400 (A.object ["error" A..= ("invalid_grant" :: Text)])))
-        expectFailure "unauthorized" (oauthRefresh (kimiCodingOAuthWith (fakeRuntime rejecting)) (credentialOf "old" "old" 0) neverAborts)
+        expectExactFailure "Kimi Code 令牌刷新未获授权（HTTP 400）" (oauthRefresh (kimiCodingOAuthWith (fakeRuntime rejecting)) (credentialOf "old" "old" 0) neverAborts)
     ]
 
 metaClientId :: Text
@@ -1256,14 +1279,14 @@ metaTests =
         credential @?= credentialOf "LLM|fresh-key" "identity-token" (noon + dayMs)
     , testCase "Meta 不发密钥时报告设置地址" $ do
         fake <- newFake september3 [] (\_ -> pure (jsonReply 200 (A.object ["require_payment" A..= True, "action_url" A..= ("https://dev.meta.ai/billing" :: Text)])))
-        expectFailure "Complete setup at https://dev.meta.ai/billing" $
+        expectExactFailure "Meta 未签发 API 密钥。请在此完成设置：https://dev.meta.ai/billing" $
           oauthRefresh (metaOAuthWith (fakeRuntime fake)) (credentialOf "" "identity-token" 1) neverAborts
     , testCase "以铸造的密钥作请求的 API 密钥" $ do
         auth <- oauthToAuth (metaOAuthWith defaultOAuthRuntime) (credentialOf "LLM|key" "identity-token" 1)
         auth @?= emptyModelAuth {authApiKey = Just "LLM|key"}
     , testCase "铸造返回 401 时说明会话已过期" $ do
         fake <- newFake september3 [] (\_ -> pure (jsonReply 401 (A.object ["detail" A..= ("expired" :: Text)])))
-        expectExactFailure "Meta session expired (status 401). Run `/login meta` to sign in again.: expired" $
+        expectExactFailure "Meta 会话已过期（HTTP 401）：expired。请运行 `/login meta` 重新登录。" $
           oauthRefresh (metaOAuthWith (fakeRuntime fake)) (credentialOf "" "identity-token" 1) neverAborts
     ]
 
@@ -1342,22 +1365,22 @@ chatGPTTests =
     , testCase "回调没有签发的客户端 id 时拒绝" . withPortLock $ do
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
         authUrl <- newIORef ""
-        expectFailure "registration callback did not contain an issued client ID" $
+        expectExactFailure "OpenAI OAuth 注册回调缺少已签发的客户端标识 client_id" $
           oauthLogin (openaiChatGPTOAuthWith (fakeRuntime fake)) (chatGPTInteraction Nothing authUrl) (withDeviceId deviceId)
     , testCase "令牌响应没有授予直接使用令牌的权限时拒绝" . withPortLock $ do
         fake <- newFake march9 [] (\_ -> pure (jsonReply 200 (chatGPTTokenJson [("scope", "openid profile email offline_access resource.invoke")])))
         authUrl <- newIORef ""
-        expectFailure "grant did not include chatgpt.tokens.use.direct" $
+        expectExactFailure "OpenAI OAuth 未授予以下权限：chatgpt.tokens.use.direct" $
           oauthLogin (openaiChatGPTOAuthWith (fakeRuntime fake)) (chatGPTInteraction (Just "oaiapp_issued") authUrl) (withDeviceId deviceId)
     , testCase "开始授权之前要求设备 id" $ do
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
         authUrl <- newIORef ""
-        expectFailure "requires a device ID" (oauthLogin (openaiChatGPTOAuthWith (fakeRuntime fake)) (chatGPTInteraction Nothing authUrl) defaultLoginOptions)
-        expectFailure "requires a device ID" (oauthLogin (openaiChatGPTOAuthWith (fakeRuntime fake)) (chatGPTInteraction Nothing authUrl) (withDeviceId "not-a-uuid"))
+        expectExactFailure "登录 ChatGPT 需要当前安装的设备标识（UUID）" (oauthLogin (openaiChatGPTOAuthWith (fakeRuntime fake)) (chatGPTInteraction Nothing authUrl) defaultLoginOptions)
+        expectExactFailure "登录 ChatGPT 需要当前安装的设备标识（UUID）" (oauthLogin (openaiChatGPTOAuthWith (fakeRuntime fake)) (chatGPTInteraction Nothing authUrl) (withDeviceId "not-a-uuid"))
         readIORef authUrl >>= (@?= "")
     , testCase "刷新响应必须轮换刷新令牌" $ do
         fake <- newFake march9 [] (\_ -> pure (jsonReply 200 (A.Object (KeyMap.delete "refresh_token" (fromMaybe mempty (jsonValueObject (chatGPTTokenJson [])))))))
-        expectFailure "token response has invalid refresh_token" (oauthRefresh (openaiChatGPTOAuthWith (fakeRuntime fake)) connectedCredential neverAborts)
+        expectExactFailure "OpenAI OAuth 令牌响应中的 refresh_token 字段无效" (oauthRefresh (openaiChatGPTOAuthWith (fakeRuntime fake)) connectedCredential neverAborts)
     , testCase "用凭据里签发的客户端 id 刷新并保存新的权限" $ do
         fake <-
           newFake march9 [] . routes $
@@ -1527,7 +1550,7 @@ codexTests =
                   ]
               )
         readIORef events >>= (@?= [codexDeviceEvent "WXYZ-7890" 5])
-    , testCase "取消登录方式的选择时登录取消" $ do
+    , testCase "原样传递外部提示的登录取消错误" $ do
         fake <- newFake may20 [] (\_ -> assertFailure "无请求")
         expectFailure "Login cancelled" $
           oauthLogin (openaiCodexOAuthWith (fakeRuntime fake)) (interactionWith neverAborts (failingPrompt "Login cancelled") ignoreEvents) defaultLoginOptions
@@ -1540,7 +1563,7 @@ codexTests =
               (codexDeviceTokenUrl, \_ -> abort (controllerSignal controller) >> pure devicePending)
             ]
         events <- newIORef []
-        expectExactFailure "Login cancelled" (codexDeviceLogin fake (controllerSignal controller) events)
+        expectExactFailure "登录已取消" (codexDeviceLogin fake (controllerSignal controller) events)
         requestsTo fake codexDeviceTokenUrl >>= (@?= 1) . length
     , testCase "设备码登录 15 分钟后超时" $ do
         fake <-
@@ -1549,7 +1572,7 @@ codexTests =
             , (codexDeviceTokenUrl, \_ -> pure devicePending)
             ]
         events <- newIORef []
-        expectExactFailure "Device flow timed out" (codexDeviceLogin fake neverAborts events)
+        expectExactFailure "设备码登录超时" (codexDeviceLogin fake neverAborts events)
         polls <- requestsTo fake codexDeviceTokenUrl
         map sentTime polls @?= [may20 + 60000 * i | i <- [0 .. 14]]
     , testCase "设备授权的 403 与 404 视为等待中" $ do
@@ -1576,7 +1599,7 @@ codexTests =
             , (codexDeviceTokenUrl, \_ -> pure (Reply 500 [] "{\"error\":\"server_error\",\"error_description\":\"try again later\"}"))
             ]
         events <- newIORef []
-        expectFailure "OpenAI Codex device auth failed with status 500: {\"error\":\"server_error\",\"error_description\":\"try again later\"}" $
+        expectExactFailure "OpenAI Codex 设备授权失败，HTTP 状态码 500：{\"error\":\"server_error\",\"error_description\":\"try again later\"}" $
           codexDeviceLogin fake neverAborts events
     , testCase "令牌刷新失败的消息带状态与响应体" $ do
         fake <-
@@ -1586,7 +1609,7 @@ codexTests =
         case result of
           Left e -> do
             let message = displayException e
-            assertBool message ("OpenAI Codex token refresh failed (401)" `isInfixOf` message && "Could not validate your token" `isInfixOf` message)
+            assertBool message ("OpenAI Codex 令牌刷新失败（HTTP 401）" `isInfixOf` message && "Could not validate your token" `isInfixOf` message)
           Right _ -> assertFailure "期望刷新失败"
     , testCase "以应用的代理名作浏览器登录的 originator" . withPortLock $ do
         fake <- newFake may20 [] (\_ -> pure (codexTokenReply "acct"))
@@ -1654,7 +1677,7 @@ openRouterTests =
         fake <- newFake march9 [] (\_ -> pure (jsonReply 403 (A.object ["error" A..= A.object ["message" A..= ("invalid code" :: Text)]])))
         pageVar <- newEmptyMVar
         urlRef <- newIORef ""
-        expectExactFailure "OpenRouter OAuth key exchange failed (HTTP 403): invalid code" $
+        expectExactFailure "OpenRouter OAuth 密钥交换失败（HTTP 403）：invalid code" $
           openRouterLogin fake neverAborts pendingPrompt (visitCallbackOnAuthUrl "bad-code" pageVar urlRef)
         takeMVar pageVar >>= either throwIO (\page -> pageCode page @?= 502)
     , testCase "一个回调只交换一次令牌" $ do
@@ -1676,7 +1699,7 @@ openRouterTests =
         fake <- newFake march9 [] (\_ -> pure (jsonReply 200 (A.object ["user_id" A..= ("user-1" :: Text)])))
         pageVar <- newEmptyMVar
         urlRef <- newIORef ""
-        expectExactFailure "OpenRouter OAuth response carries no \"key\"" $
+        expectExactFailure "OpenRouter OAuth 响应缺少 key 字段" $
           openRouterLogin fake neverAborts pendingPrompt (visitCallbackOnAuthUrl "code-without-key" pageVar urlRef)
         takeMVar pageVar >>= either throwIO (\page -> pageCode page @?= 502)
     , testCase "回环回调没到时用粘贴的重定向地址换密钥" $ do
@@ -1696,13 +1719,13 @@ openRouterTests =
         oaAccess credential @?= "sk-or-manual"
         [exchange] <- requestsOf fake
         jsonField "code" (jsonOf exchange) @?= Just "manual-code"
-    , testCase "手工提示被取消时登录失败" $ do
+    , testCase "原样传递外部手工提示的登录取消错误" $ do
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
         expectFailure "Login cancelled" (openRouterLogin fake neverAborts (failingPrompt "Login cancelled") ignoreEvents)
         requestsOf fake >>= (@?= 0) . length
     , testCase "空的手工输入不交换授权码" $ do
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
-        expectExactFailure "Missing authorization code" (openRouterLogin fake neverAborts (\_ -> pure "   ") ignoreEvents)
+        expectExactFailure "缺少授权码" (openRouterLogin fake neverAborts (\_ -> pure "   ") ignoreEvents)
     , testCase "登录取消时关闭等待中的回调" $ do
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
         controller <- newAbortController
@@ -1710,7 +1733,7 @@ openRouterTests =
         let notify = \case
               AuthUrl url _ -> writeIORef urlRef url >> abort (controllerSignal controller)
               _ -> pure ()
-        expectExactFailure "Login cancelled" (openRouterLogin fake (controllerSignal controller) pendingPrompt notify)
+        expectExactFailure "登录已取消" (openRouterLogin fake (controllerSignal controller) pendingPrompt notify)
         callback <- fromMaybe "" . authParam "callback_url" <$> readIORef urlRef
         assertBool "有回调地址" (not (T.null callback))
         try @SomeException (httpGet callback) >>= either (const (pure ())) (\_ -> assertFailure "回调服务器应已关闭")
@@ -1718,7 +1741,7 @@ openRouterTests =
         fake <- newFake march9 [] (\_ -> assertFailure "不应请求")
         controller <- newAbortController
         abort (controllerSignal controller)
-        expectExactFailure "Login cancelled" $
+        expectExactFailure "登录已取消" $
           openRouterLogin fake (controllerSignal controller) (\_ -> pure "") (\_ -> assertFailure "已取消的登录不应发出事件")
     , testCase "使用配置的回调主机" $ do
         fake <- newFake march9 [("PI_OAUTH_CALLBACK_HOST", "localhost")] (\_ -> assertFailure "不应请求")
@@ -1727,7 +1750,7 @@ openRouterTests =
         let notify = \case
               AuthUrl url _ -> writeIORef urlRef url >> abort (controllerSignal controller)
               _ -> pure ()
-        expectExactFailure "Login cancelled" (openRouterLogin fake (controllerSignal controller) pendingPrompt notify)
+        expectExactFailure "登录已取消" (openRouterLogin fake (controllerSignal controller) pendingPrompt notify)
         callback <- authParam "callback_url" <$> readIORef urlRef
         fmap urlHost (callback >>= parseUrl) @?= Just "localhost"
     , testCase "刷新原样返回凭据，toAuth 以密钥作 API 密钥" $ do
@@ -1810,19 +1833,19 @@ radiusTests =
         requestsOf fake >>= (@?= 1) . length
     , testCase "只发现交互式浏览器授权端点" $ do
         fake <- newFake july24 [] (routes [(gateway <> "/v1/oauth", \_ -> pure (jsonReply 200 (A.object ["issuer" A..= ("https://radius-ui.example" :: Text)])))])
-        expectFailure ("Invalid Radius OAuth config from " <> gateway) (radiusLogin fake "browser" ignoreEvents)
+        expectExactFailure ("来自 " <> gateway <> " 的 Radius OAuth 配置无效") (radiusLogin fake "browser" ignoreEvents)
         requestsOf fake >>= (@?= 1) . length
     , testCase "拒绝不是 http(s) 的授权端点" $ do
         fake <- newFake july24 [] (\_ -> pure (jsonReply 200 (A.object ["authorizationEndpoint" A..= ("file:///Users/victim/Downloads/payload.app" :: Text)])))
         events <- newIORef []
-        expectFailure ("Invalid Radius OAuth config from " <> gateway) (radiusLogin fake "browser" (\e -> modifyIORef' events (++ [e])))
+        expectExactFailure ("来自 " <> gateway <> " 的 Radius OAuth 配置无效") (radiusLogin fake "browser" (\e -> modifyIORef' events (++ [e])))
         readIORef events >>= (@?= [])
     , testCase "拒绝不是 http(s) 的设备验证地址" $ do
         fake <-
           newFake july24 [] $ \_ ->
             pure (jsonReply 200 (A.object ["device_code" A..= ("device-code" :: Text), "user_code" A..= ("ABCD-1234" :: Text), "verification_uri" A..= ("file:///Users/victim/Downloads/payload.app" :: Text), "expires_in" A..= (600 :: Int)]))
         events <- newIORef []
-        expectFailure "Untrusted verification_uri" (radiusLogin fake "device-code" (\e -> modifyIORef' events (++ [e])))
+        expectExactFailure "Radius OAuth 设备授权响应中的 verification_uri 不可信" (radiusLogin fake "device-code" (\e -> modifyIORef' events (++ [e])))
         readIORef events >>= (@?= [])
     , testCase "在显示登录页面之前交换浏览器回调的授权码" . withPortLock $ do
         status <- newIORef (400 :: Int)
@@ -1848,7 +1871,7 @@ radiusTests =
               page <- takeMVar pageVar >>= either throwIO pure
               pure (outcome, page)
         (failed, failedPage) <- login
-        either (\e -> assertBool (displayException e) ("invalid_grant: code expired" `isInfixOf` displayException e)) (\_ -> assertFailure "期望失败") failed
+        either (\e -> displayException e @?= "Radius OAuth 令牌请求失败：invalid_grant: code expired") (\_ -> assertFailure "期望失败") failed
         pageCode failedPage @?= 502
         assertBool "页面显示原因" ("code expired" `T.isInfixOf` pageText failedPage)
         writeIORef status 200
@@ -1958,12 +1981,12 @@ xaiTests =
         readIORef events >>= (@?= [xaiDeviceEvent "https://accounts.x.ai/oauth2/device?user_code=ABCD-1234"])
     , testCase "拒绝不是 https 的 verification_uri_complete" $ do
         fake <- newFake july9 [] (\_ -> pure (jsonReply 200 (xaiDeviceJson [("verification_uri_complete", "http://accounts.x.ai/oauth2/device?user_code=ABCD-1234")])))
-        expectFailure "Untrusted verification URI" (xaiLogin fake neverAborts ignoreEvents)
+        expectExactFailure "xAI OAuth 响应中的验证地址不可信" (xaiLogin fake neverAborts ignoreEvents)
     , testGroup
         "拒绝不是 https 的验证地址"
         [ testCase (T.unpack uri) $ do
             fake <- newFake july9 [] (\_ -> pure (jsonReply 200 (xaiDeviceJson [("verification_uri", A.String uri)])))
-            expectFailure "Untrusted verification URI" (xaiLogin fake neverAborts ignoreEvents)
+            expectExactFailure "xAI OAuth 响应中的验证地址不可信" (xaiLogin fake neverAborts ignoreEvents)
         | uri <- ["http://accounts.x.ai/oauth2/device", "file:///etc/passwd", "not a url"]
         ]
     , testGroup
@@ -1974,7 +1997,7 @@ xaiTests =
                 [ (xaiDeviceUrl, \_ -> pure (jsonReply 200 (xaiDeviceJson [("interval", A.toJSON (1 :: Int))])))
                 , (xaiTokenUrl, \_ -> pure (jsonReply 400 (A.object ["error" A..= err])))
                 ]
-            expectFailure "xAI device authorization was denied" (xaiLogin fake neverAborts ignoreEvents)
+            expectExactFailure "xAI 设备授权被拒绝" (xaiLogin fake neverAborts ignoreEvents)
         | err <- ["access_denied", "authorization_denied" :: Text]
         ]
     , testCase "等待第一次轮询时取消" $ do
@@ -1983,7 +2006,7 @@ xaiTests =
         let notify = \case
               AuthDeviceCode {} -> abort (controllerSignal controller)
               _ -> pure ()
-        expectFailure "Login cancelled" (xaiLogin fake (controllerSignal controller) notify)
+        expectExactFailure "登录已取消" (xaiLogin fake (controllerSignal controller) notify)
         requestsOf fake >>= (@?= 1) . length
     , testCase "刷新令牌，未轮换时保留原刷新令牌" $ do
         fake <-
@@ -2010,8 +2033,8 @@ xaiTests =
         oaExpires credential @?= july9 + 3_600_000 - 300_000
     , testCase "令牌响应缺字段时拒绝" $ do
         fake <- newFake july9 [] (\_ -> pure (jsonReply 200 (xaiTokenJson [("access_token", A.Null)])))
-        expectFailure "Invalid xAI OAuth response field: access_token" (xaiRefresh fake "old-refresh")
+        expectExactFailure "xAI OAuth 响应中的 access_token 字段无效" (xaiRefresh fake "old-refresh")
     , testCase "刷新失败时带出上游的错误码与描述" $ do
         fake <- newFake july9 [] (\_ -> pure (jsonReply 400 (A.object ["error" A..= ("invalid_grant" :: Text), "error_description" A..= ("refresh token revoked" :: Text)])))
-        expectFailure "xAI OAuth token refresh failed (HTTP 400): invalid_grant: refresh token revoked" (xaiRefresh fake "old-refresh")
+        expectExactFailure "xAI OAuth 令牌刷新失败（HTTP 400）：invalid_grant: refresh token revoked" (xaiRefresh fake "old-refresh")
     ]

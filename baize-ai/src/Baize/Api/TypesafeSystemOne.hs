@@ -32,5 +32,5 @@ transport =
           else ResolvedSystemOneCompat {resolvedImageInput = ImageInputAssets, resolvedSendImageOptInHeader = True}
     , transportUrl = \model -> endpointUrl (clfBaseUrl model) "systemone"
     , transportPayload = \model request -> A.Object (KeyMap.insert "model" (A.String (clfId model)) request)
-    , transportOutput = \body -> maybe (failWith "System One API returned an unexpected response") pure (jsonValueObject body)
+    , transportOutput = \body -> maybe (failWith "System One API 返回了意外的响应") pure (jsonValueObject body)
     }

@@ -77,10 +77,10 @@ streamAzureOpenAIResponses model context options =
         normalized = resolveTranscript (flag orSupportsMidConvoSystemMessages False) context
         messages = transcriptMessages normalized
     deploymentName <- resolveDeploymentName (modelIdOf model) (azDeploymentName extra) (prEnv base)
-    rethrowWithMessage (formatSdkError (Just "Azure OpenAI API error")) $ do
+    rethrowWithMessage (formatSdkError (Just "Azure OpenAI API 错误")) $ do
       apiKey <- case prApiKey base of
         Just key | not (T.null key) -> pure key
-        _ -> failWith ("No API key for provider: " <> modelProviderOf model)
+        _ -> failWith ("未设置 API 密钥，提供商：" <> modelProviderOf model)
       config <- resolveAzureConfig (modelBaseUrlOf model) (azBaseUrl extra) (azResourceName extra) (azApiVersion extra) (prEnv base)
       grammarProperties <-
         either failWith pure (createGrammarToolInputProperties (getDeclaredTools messages) (flag orSupportsOpenAIGrammarTools False))
@@ -109,9 +109,9 @@ streamAzureOpenAIResponses model context options =
       when aborted $ throwIO (Aborted Nothing)
       message <- responsesOutputMessage output
       case amStopReason message of
-        StopPending -> failWith "Azure OpenAI Responses stream ended without a stop reason"
-        StopError -> failWith (fromMaybe "An unknown error occurred" (amErrorMessage message))
-        StopAborted -> failWith (fromMaybe "An unknown error occurred" (amErrorMessage message))
+        StopPending -> failWith "Azure OpenAI Responses 流结束时未收到停止原因"
+        StopError -> failWith (fromMaybe "发生未知错误" (amErrorMessage message))
+        StopAborted -> failWith (fromMaybe "发生未知错误" (amErrorMessage message))
         StopStop -> succeed started DoneStop
         StopLength -> succeed started DoneLength
         StopToolUse -> succeed started DoneToolUse

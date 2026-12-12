@@ -274,7 +274,7 @@ createProvider input = do
         ChatByApi table customs -> not (null table && Map.null customs)
         UniversalChat _ -> True
   unless (hasChat || not (Map.null (cpImages input)) || not (Map.null (cpClassifiers input))) $
-    throwIO (modelsError ErrProvider ("Provider " <> cpId input <> ": at least one of \"api\", \"images\", or \"classifiers\" is required."))
+    throwIO (modelsError ErrProvider ("提供商「" <> cpId input <> "」至少要实现 api、images、classifiers 三种接口之一"))
   -- 合并在发布时做一次，而不是每次读取都做：读取模型在热路径上。
   current <- newIORef (cpModels input)
   let setDynamicModels dynamic = writeIORef current (overlayModels (cpModels input) dynamic)
@@ -315,13 +315,13 @@ createProvider input = do
             then Nothing
             else Just . ImagesApi $ \model context options -> case Map.lookup (imageApiText (imgApi model)) images of
               Just implementation -> generateImagesWith implementation model context options
-              Nothing -> imageErrorResult model ResultError ("Provider " <> cpId input <> " has no image generation implementation for \"" <> imageApiText (imgApi model) <> "\"")
+              Nothing -> imageErrorResult model ResultError ("提供商「" <> cpId input <> "」未实现图像生成接口「" <> imageApiText (imgApi model) <> "」")
       , providerClassify =
           if Map.null classifiers
             then Nothing
             else Just . ClassifierApi' $ \model context options -> case Map.lookup (classifierApiText (clfApi model)) classifiers of
               Just implementation -> classifyWith implementation model context options
-              Nothing -> classifierErrorResult model ResultError ("Provider " <> cpId input <> " has no classifier implementation for \"" <> classifierApiText (clfApi model) <> "\"")
+              Nothing -> classifierErrorResult model ResultError ("提供商「" <> cpId input <> "」未实现分类接口「" <> classifierApiText (clfApi model) <> "」")
       }
 
 -- 聊天实现里是否有某个 API 满足条件：已知 API 的表与按名字登记的自定义 API 都算。
@@ -347,14 +347,14 @@ deferredFetcher provider impl = DeferredFetcher $ \model deferredHandle options 
   case lookupChatApi impl model >>= chatFetchDeferred of
     Just fetch -> fetch model deferredHandle options
     Nothing ->
-      failedStream model (modelsError ErrProvider ("Provider " <> provider <> " does not support deferred responses for \"" <> modelApiText model <> "\""))
+      failedStream model (modelsError ErrProvider ("提供商「" <> provider <> "」的接口「" <> modelApiText model <> "」不支持延迟响应"))
 
 -- 取消延迟响应：按模型的 API 找实现。
 deferredCanceller :: Text -> ChatImpl -> DeferredCanceller
 deferredCanceller provider impl = DeferredCanceller $ \model deferredHandle options ->
   case lookupChatApi impl model >>= chatCancelDeferred of
     Just cancel -> cancel model deferredHandle options
-    Nothing -> throwIO (modelsError ErrProvider ("Provider " <> provider <> " cannot cancel deferred responses for \"" <> modelApiText model <> "\""))
+    Nothing -> throwIO (modelsError ErrProvider ("提供商「" <> provider <> "」的接口「" <> modelApiText model <> "」无法取消延迟响应"))
 
 -- 一个立刻以准备阶段错误结束的流。
 failedStream :: Model api -> ModelsError -> IO (EventStream 'Pending)

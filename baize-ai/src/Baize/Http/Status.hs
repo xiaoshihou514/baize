@@ -16,10 +16,9 @@ data HttpStatusError = HttpStatusError
   }
 
 instance Show HttpStatusError where
-  show e = T.unpack (httpErrorLabel e <> " returned " <> T.pack (show (httpErrorStatus e)))
+  show e = T.unpack (httpErrorLabel e <> " 返回 HTTP 状态码 " <> T.pack (show (httpErrorStatus e)))
 
 instance Exception HttpStatusError where
   displayException e
     | T.null (httpErrorBody e) = show e
     | otherwise = T.unpack (T.pack (show (httpErrorStatus e)) <> " " <> httpErrorBody e)
-

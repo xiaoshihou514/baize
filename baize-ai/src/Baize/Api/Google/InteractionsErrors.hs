@@ -57,7 +57,7 @@ guideUrl :: Text
 guideUrl = "https://ai.dev/connect"
 
 signInAgain :: Text
-signInAgain = "Run /login to sign in again."
+signInAgain = "请运行 /login 重新登录。"
 
 -- Google 没有重置时刻时发一个短的默认 Retry-After（例如 30 秒）；只有更长的值才是重置时刻。
 minResetSeconds :: Double
@@ -72,15 +72,15 @@ classifyGoogleInteractionsError status headers body modelId
       NotOnPlan -> GoogleInteractionsError (message (Just (notOnPlan modelId))) True
       Allowance explained resetSeconds ->
         let resetsIn = formatDuration <$> resetSeconds
-            learnMore = "Learn more: " <> guideUrl
+            learnMore = "详情见 " <> guideUrl
             -- Google 的文字留作说明，只补上它缺的重置时间与指南链接。不建议换模型或升级：
             -- 全部计划模型共用额度（Google 的品牌规则）。
             hint
-              | explained = T.unwords (catMaybes [(\d -> "Resets in " <> d <> ".") <$> resetsIn, Just learnMore])
+              | explained = T.unwords (catMaybes [(\d -> "额度将在 " <> d <> "后重置。") <$> resetsIn, Just learnMore])
               | otherwise =
-                  "Monthly Google AI Ultra allowance reached"
-                    <> maybe "" (\d -> " (resets in " <> d <> ")") resetsIn
-                    <> ". Use a Gemini API key until then. "
+                  "已达到 Google AI Ultra 月度用量上限"
+                    <> maybe "" (\d -> "（将在 " <> d <> "后重置）") resetsIn
+                    <> "。额度重置前可使用 Gemini API 密钥。"
                     <> learnMore
          in GoogleInteractionsError (message (Just hint)) True
   | otherwise = GoogleInteractionsError (message (hintFor status errorBody modelId)) False
@@ -149,24 +149,24 @@ hintFor status errorBody modelId
   | status == 403 && (reason == Just "ACCESS_TOKEN_SCOPE_INSUFFICIENT" || regexTest insufficientScopesPattern text) = Just signInAgain
   -- 我们项目的 API 被停用或客户端被封禁（总开关）；用户无法自己解决。
   | status == 403 && (reason == Just "SERVICE_DISABLED" || regexTest clientNotAuthorizedPattern text) =
-      Just "The Google AI Ultra plan is currently unavailable in Pi."
+      Just "Pi 暂时无法使用 Google AI Ultra 方案。"
   | status == 402 || status == 403 =
-      Just ("Your Google account does not have an eligible Google AI Ultra plan. Upgrade at " <> upgradeUrl <> ", or use a Gemini API key.")
+      Just ("此 Google 账号没有符合条件的 Google AI Ultra 方案。请前往 " <> upgradeUrl <> " 升级，或使用 Gemini API 密钥。")
   | otherwise = Nothing
   where
     text = ebMessage errorBody
     reason = ebReason errorBody
 
--- "is not available on the Google AI Ultra plan" 让智能体层面的重试认出它不可重试。
+-- 「不在 Google AI Ultra 方案内」让智能体层面的重试认出它不可重试。
 notOnPlan :: Text -> Text
-notOnPlan modelId = modelId <> " is not available on the Google AI Ultra plan. Choose another model."
+notOnPlan modelId = "模型「" <> modelId <> "」不在 Google AI Ultra 方案内，请选择其他模型。"
 
--- "12d 4h"、"5h 18m" 或 "7m"，秒数向上取整到分钟。
+-- 秒数向上取整到分钟。
 formatDuration :: Double -> Text
 formatDuration seconds
-  | days > 0 = T.pack (show days) <> "d " <> T.pack (show hours) <> "h"
-  | hours > 0 = T.pack (show hours) <> "h " <> T.pack (show minutes) <> "m"
-  | otherwise = T.pack (show minutes) <> "m"
+  | days > 0 = T.pack (show days) <> " 天 " <> T.pack (show hours) <> " 小时"
+  | hours > 0 = T.pack (show hours) <> " 小时 " <> T.pack (show minutes) <> " 分钟"
+  | otherwise = T.pack (show minutes) <> " 分钟"
   where
     totalMinutes = ceiling (seconds / 60) :: Int
     days = totalMinutes `div` 1440

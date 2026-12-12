@@ -85,7 +85,7 @@ createRadiusOAuthWith runtime options =
           "browser" -> do
             endpoint <- loadDiscovery runtime gateway (providerSignal interaction)
             loginWithBrowser runtime gateway endpoint interaction
-          other -> failWith ("Unknown " <> radiusName options <> " sign-in method: " <> other)
+          other -> failWith ("未知的 " <> radiusName options <> " 登录方式：" <> other)
     , oauthRefresh = \credential signal ->
         requestOAuthToken
           runtime
@@ -108,7 +108,7 @@ normalizeGatewayUrl value =
 gatewayEndpoint :: Text -> Text -> IO Text
 gatewayEndpoint gateway path = case parseUrl gateway of
   Just url -> pure (urlOrigin url <> path)
-  Nothing -> failWith "Invalid URL"
+  Nothing -> failWith "网址无效"
 
 -- OAuth 端点返回的错误：OAuth 错误码与完整的消息。
 data RadiusOAuthError = RadiusOAuthError
@@ -134,7 +134,7 @@ readOAuthResponseError response message =
       detail = case oauthError of
         Just err -> maybe err (\d -> err <> ": " <> d) description
         Nothing -> maybe (T.pack (show status)) id (presentText description)
-   in RadiusOAuthError {radiusOAuthError = oauthError, radiusErrorMessage = message <> ": " <> detail}
+   in RadiusOAuthError {radiusOAuthError = oauthError, radiusErrorMessage = message <> "：" <> detail}
 
 loadDiscovery :: OAuthRuntime -> Text -> AbortSignal -> IO Text
 loadDiscovery runtime gateway signal = do
@@ -142,10 +142,10 @@ loadDiscovery runtime gateway signal = do
   response <- oauthGet runtime signal url [("accept", "application/json")]
   unless (responseOk response) $
     failWith
-      ("Could not load Radius OAuth config from " <> gateway <> ": " <> T.pack (show (oauthStatus response)) <> " " <> responseText response)
+      ("无法从 " <> gateway <> " 加载 Radius OAuth 配置：" <> T.pack (show (oauthStatus response)) <> " " <> responseText response)
   json <- either (failWith . T.pack) pure (A.eitherDecodeStrict (oauthBody response))
   maybe
-    (failWith ("Invalid Radius OAuth config from " <> gateway))
+    (failWith ("来自 " <> gateway <> " 的 Radius OAuth 配置无效"))
     pure
     (jsonValueObject json >>= trustedHttpUrlValue . jsonLookup "authorizationEndpoint")
 
@@ -155,7 +155,7 @@ requestOAuthToken runtime gateway body signal = do
   response <-
     cancelledOnAbort signal $
       oauthPostForm runtime signal url [("accept", "application/json"), ("content-type", "application/x-www-form-urlencoded")] body
-  unless (responseOk response) (throwIO (readOAuthResponseError response "Radius OAuth token request failed"))
+  unless (responseOk response) (throwIO (readOAuthResponseError response "Radius OAuth 令牌请求失败"))
   json <- either (failWith . T.pack) pure (A.eitherDecodeStrict (oauthBody response))
   let object = jsonValueObject json
   case (object >>= stringField "access_token", object >>= stringField "refresh_token", object >>= numberField "expires_in") of
@@ -168,7 +168,7 @@ requestOAuthToken runtime gateway body signal = do
           , oaExpires = now + floor (expiresIn * 1000) - tokenExpirySkewMs
           , oaExtra = objectFromList [("scope", A.String granted) | Just granted <- [object >>= stringField "scope"]]
           }
-    _ -> failWith "Radius OAuth token response is missing required fields"
+    _ -> failWith "Radius OAuth 令牌响应缺少必要字段"
 
 loginWithBrowser :: OAuthRuntime -> Text -> Text -> ProviderAuthInteraction -> IO OAuthCredential
 loginWithBrowser runtime gateway authorizationEndpoint interaction = do
@@ -189,7 +189,7 @@ loginWithBrowser runtime gateway authorizationEndpoint interaction = do
   -- 端点在发现时已经是可信的 http(s) 地址；设置查询串会替换原有的查询串。
   authorizeUrl <- case parseUrl authorizationEndpoint of
     Just url -> pure (urlHref url {urlQuery = Just query})
-    Nothing -> failWith "Invalid URL"
+    Nothing -> failWith "网址无效"
   callback <-
     startCallbackServer
       ( callbackServerOptions
@@ -217,7 +217,7 @@ loginWithBrowser runtime gateway authorizationEndpoint interaction = do
   providerNotify interaction (AuthUrl authorizeUrl (Just "Continue in your browser."))
   ( callbackWait callback >>= \case
       Just credential -> pure credential
-      Nothing -> failWith "OAuth callback did not complete."
+      Nothing -> failWith "OAuth 回调未完成。"
     )
     `finally` callbackClose callback
 
@@ -240,7 +240,7 @@ requestDeviceAuthorization runtime gateway signal = do
         url
         [("accept", "application/json"), ("content-type", "application/x-www-form-urlencoded")]
         [("client_id", oauthClientId), ("scope", oauthScope)]
-  unless (responseOk response) (throwIO (readOAuthResponseError response "Radius OAuth device authorization failed"))
+  unless (responseOk response) (throwIO (readOAuthResponseError response "Radius OAuth 设备授权失败"))
   json <- either (failWith . T.pack) pure (A.eitherDecodeStrict (oauthBody response))
   let object = jsonValueObject json
   case ( object >>= nonEmptyStringField "device_code"
@@ -249,7 +249,7 @@ requestDeviceAuthorization runtime gateway signal = do
        , object >>= numberField "expires_in"
        ) of
     (Just code, Just user, Just uri, Just expires) | expires /= 0 && not (isNaN expires) -> do
-      trusted <- maybe (failWith "Untrusted verification_uri in Radius OAuth device authorization response") pure (trustedHttpUrl uri)
+      trusted <- maybe (failWith "Radius OAuth 设备授权响应中的 verification_uri 不可信") pure (trustedHttpUrl uri)
       pure
         DeviceAuthorization
           { deviceCode = code
@@ -258,7 +258,7 @@ requestDeviceAuthorization runtime gateway signal = do
           , expiresIn = expires
           , interval = object >>= numberField "interval"
           }
-    _ -> failWith "Radius OAuth device authorization response is missing required fields"
+    _ -> failWith "Radius OAuth 设备授权响应缺少必要字段"
 
 loginWithDeviceCode :: OAuthRuntime -> Text -> ProviderAuthInteraction -> IO OAuthCredential
 loginWithDeviceCode runtime gateway interaction = do
@@ -294,7 +294,7 @@ loginWithDeviceCode runtime gateway interaction = do
               Left err -> case radiusOAuthError err of
                 Just "authorization_pending" -> pure PollPending
                 Just "slow_down" -> pure (PollSlowDown Nothing)
-                Just "expired_token" -> pure (PollFailed "Device authorization expired.")
-                Just "access_denied" -> pure (PollFailed "Device authorization was denied.")
+                Just "expired_token" -> pure (PollFailed "设备授权已过期。")
+                Just "access_denied" -> pure (PollFailed "设备授权被拒绝。")
                 _ -> throwIO err
       }

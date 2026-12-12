@@ -119,14 +119,14 @@ loadCredential options = do
       readCredentialFile (T.unpack path) >>= \case
         Right contents -> pure contents
         Left err ->
-          failWith ("Unable to read the credential file specified by the GOOGLE_APPLICATION_CREDENTIALS environment variable: " <> err)
+          failWith ("无法读取 GOOGLE_APPLICATION_CREDENTIALS 环境变量指定的凭据文件：" <> err)
     Nothing -> do
       wellKnown <- wellKnownCredentialPath
       exists <- maybe (pure False) doesFileExist wellKnown
       case wellKnown of
         Just path | exists -> readCredentialFile path >>= either failWith pure
         _ ->
-          failWith "Could not load the default credentials. Browse to https://cloud.google.com/docs/authentication/getting-started for more information."
+          failWith "无法加载应用默认凭据。详情见 https://cloud.google.com/docs/authentication/getting-started"
   either failWith pure (parseCredential text)
   where
     readCredentialFile path = do
@@ -146,9 +146,9 @@ wellKnownCredentialPath
 -- 解析凭据文件的 JSON。
 parseCredential :: Text -> Either Text AdcCredential
 parseCredential text = do
-  object <- either (const (Left "The credential file is not valid JSON")) Right (parseJsonObjectWithRepair text)
+  object <- either (const (Left "凭据文件应包含有效的 JSON 对象")) Right (parseJsonObjectWithRepair text)
   let field name = jsonLookup name object >>= jsonText
-      required name = maybe (Left ("The incoming JSON object does not contain a " <> name <> " field")) Right (field name)
+      required name = maybe (Left ("凭据的 JSON 对象缺少有效的字段「" <> name <> "」")) Right (field name)
   case field "type" of
     Just "service_account" -> do
       email <- required "client_email"
@@ -167,8 +167,8 @@ parseCredential text = do
       clientSecret <- required "client_secret"
       refreshToken <- required "refresh_token"
       Right AuthorizedUser {auClientId = clientId, auClientSecret = clientSecret, auRefreshToken = refreshToken, auQuotaProject = field "quota_project_id"}
-    Just other -> Left ("Unsupported Google credential type for Vertex AI: " <> other)
-    Nothing -> Left "The incoming JSON object does not contain a type field"
+    Just other -> Left ("Vertex AI 不支持此 Google 凭据类型：" <> other)
+    Nothing -> Left "凭据的 JSON 对象缺少有效的 type 字段"
 
 -- 向令牌端点换取访问令牌，返回令牌与有效秒数。
 requestAccessToken :: ProviderRequestOptions -> AbortSignal -> AdcCredential -> Int -> IO (Text, Int)
@@ -199,7 +199,7 @@ requestAccessToken options signal credential now = do
   if status < 200 || status >= 300
     then
       failWith
-        ( "Google credentials token request failed with status "
+        ( "请求 Google 凭据令牌失败，HTTP 状态码为 "
             <> T.pack (show status)
             <> ": "
             <> case (field "error" >>= jsonText, field "error_description" >>= jsonText) of
@@ -209,7 +209,7 @@ requestAccessToken options signal credential now = do
         )
     else case field "access_token" >>= jsonText of
       Just token -> pure (token, maybe 3600 id (field "expires_in" >>= jsonInt))
-      Nothing -> failWith "Google credentials token response has no access_token"
+      Nothing -> failWith "Google 凭据令牌响应没有 access_token"
 
 -- | 服务账号的 JWT 断言（RFC 7523）：RS256 签名，范围是 cloud-platform，一小时有效。
 -- 参数依次是私钥、私钥 id（作为 kid）、服务账号邮箱、令牌端点（作为 aud）与签发时刻（Unix 秒）。
@@ -231,7 +231,7 @@ serviceAccountAssertion privateKey keyId email audience issuedAt = do
           <> T.pack (show issuedAt)
           <> "}"
       signingInput = encodeSegment (TE.encodeUtf8 header) <> "." <> encodeSegment (TE.encodeUtf8 payload)
-  signature <- either (\e -> Left ("Could not sign the service account assertion: " <> T.pack (show e))) Right $
+  signature <- either (\e -> Left ("无法对服务账号断言签名：" <> T.pack (show e))) Right $
     PKCS15.signDigest Nothing privateKey (Hash.hash (TE.encodeUtf8 signingInput) :: Hash.Digest Hash.SHA256)
   Right (signingInput <> "." <> encodeSegment signature)
   where
@@ -241,7 +241,7 @@ serviceAccountAssertion privateKey keyId email audience issuedAt = do
 parseRsaPrivateKeyPem :: Text -> Either Text RSA.PrivateKey
 parseRsaPrivateKeyPem pem = do
   let body = T.concat (takeWhile (not . T.isPrefixOf "-----END") (drop 1 (dropWhile (not . T.isPrefixOf "-----BEGIN") (map T.strip (T.lines pem)))))
-  der <- either (const (Left "The private key is not valid PEM")) Right (Base64.decode (TE.encodeUtf8 body))
+  der <- either (const (Left "私钥不是有效的 PEM 格式")) Right (Base64.decode (TE.encodeUtf8 body))
   (outer, _) <- parseDer der
   integers <- case outer of
     -- PKCS#8 的 PrivateKeyInfo：版本、算法标识、装着 PKCS#1 私钥的八位组串。
@@ -260,12 +260,12 @@ parseRsaPrivateKeyPem pem = do
           , RSA.private_dQ = dQ
           , RSA.private_qinv = qinv
           }
-    _ -> Left "The private key is not an RSA key"
+    _ -> Left "私钥不是 RSA 密钥"
   where
     -- PKCS#1 的 RSAPrivateKey：版本之后的八个整数。
     pkcs1 = \case
       DerSequence (DerInteger _ : rest) | Just values <- mapM integerOf rest, length values >= 8 -> Right (take 8 values)
-      _ -> Left "The private key is not an RSA key"
+      _ -> Left "私钥不是 RSA 密钥"
     integerOf = \case
       DerInteger value -> Just value
       _ -> Nothing
@@ -302,7 +302,7 @@ parseDer bytes = do
         _ -> Right DerOther
       Right (element, rest)
   where
-    malformed = "The private key is not valid DER"
+    malformed = "私钥不是有效的 DER 格式"
     parseAll content
       | B.null content = Right []
       | otherwise = do

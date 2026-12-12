@@ -8,7 +8,7 @@ import Baize.Json (objectFromList)
 import Baize.OAuth.Pkce (randomUuid)
 import Baize.Provider (Provider (..))
 import Baize.Providers.All (builtinProviders)
-import Control.Exception (bracket, throwIO, try)
+import Control.Exception (bracket, displayException, throwIO, try)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString as B
@@ -81,7 +81,7 @@ fakeProvider = do
 expectCliError :: IO () -> IO Text
 expectCliError action =
   try action >>= \case
-    Left (CliError message) -> pure message
+    Left (err :: CliError) -> pure (T.pack (displayException err))
     Right () -> assertFailure "期望 CliError"
 
 tests :: TestTree
@@ -152,14 +152,14 @@ commandTests =
     , testCase "未知命令与未知提供商报错" do
         providers <- builtinProviders
         terminal <- fakeTerminal "unused.json" []
-        expectCliError (runCli (ftIO terminal) providers ["frobnicate"]) >>= (@?= "Unknown command: frobnicate")
-        expectCliError (runCli (ftIO terminal) providers ["login", "nope"]) >>= (@?= "Unknown provider: nope")
+        expectCliError (runCli (ftIO terminal) providers ["frobnicate"]) >>= (@?= "未知的命令：frobnicate")
+        expectCliError (runCli (ftIO terminal) providers ["login", "nope"]) >>= (@?= "未知的提供商：nope")
         -- 只支持 API 密钥的提供商不能登录。
-        expectCliError (runCli (ftIO terminal) providers ["login", "deepseek"]) >>= (@?= "Unknown provider: deepseek")
+        expectCliError (runCli (ftIO terminal) providers ["login", "deepseek"]) >>= (@?= "未知的提供商：deepseek")
     , testCase "交互选择提供商时，超出范围的编号报错" do
         provider <- fakeProvider
         terminal <- fakeTerminal "unused.json" ["3"]
-        expectCliError (runCli (ftIO terminal) [provider] ["login"]) >>= (@?= "Unknown provider: ")
+        expectCliError (runCli (ftIO terminal) [provider] ["login"]) >>= (@?= "未知的提供商：")
         readIORef (ftLines terminal) >>= (@?= ["  1. Fake Provider"])
         readIORef (ftQuestions terminal) >>= (@?= ["Enter number (1-1): "])
     ]
@@ -230,12 +230,12 @@ loginTests =
           runCli (ftIO terminal) [provider] ["login"]
           auth <- loadAuthFile path
           KeyMap.keys auth @?= ["fake"]
-    , testCase "选择题的回答无效时报 Invalid selection，不写文件" do
+    , testCase "回答无效时报选择无效，不写文件" do
         withTempDir \dir -> do
           let path = dir </> "auth.json"
           provider <- fakeProvider
           terminal <- fakeTerminal path ["zero"]
-          expectCliError (runCli (ftIO terminal) [provider] ["login", "fake"]) >>= (@?= "Invalid selection")
+          expectCliError (runCli (ftIO terminal) [provider] ["login", "fake"]) >>= (@?= "选择无效")
           loadAuthFile path >>= (@?= mempty)
     , testCase "登录流程的异常原样传出" do
         provider <- fakeProvider

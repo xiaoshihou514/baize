@@ -45,13 +45,13 @@ overflowPatterns =
     , "token limit exceeded" -- 通用兜底
     , -- HTTP 413 表示请求大小溢出，与提供商与消息体无关。匹配原始 SDK 错误与 formatProviderError 的前缀，
       -- 不匹配消息体里提到的状态码。
-      "^(?:[\\w -]+ API error \\(413\\):|413(?:\\s|:|$))"
+      "^(?:[\\w -]+ API (?:error|错误) \\(413\\):|413(?:\\s|:|$))"
     ]
 {-# NOINLINE overflowPatterns #-}
 
 -- Cerebras 不带消息体的 400/413。
 cerebrasBodylessOverflowPattern :: JsRegex
-cerebrasBodylessOverflowPattern = jsRegexCaseless "^4(?:00|13)\\s*(?:status code)?\\s*\\(no body\\)"
+cerebrasBodylessOverflowPattern = jsRegexCaseless "^4(?:00|13)\\s*(?:(?:status code)?\\s*\\(no body\\)|状态码（无响应体）)"
 {-# NOINLINE cerebrasBodylessOverflowPattern #-}
 
 -- 表示非溢出错误（限流、服务端错误）的模式。匹配这些的消息即使也匹配溢出模式，也不算溢出。
@@ -61,7 +61,7 @@ nonOverflowPatterns :: [JsRegex]
 nonOverflowPatterns =
   map
     jsRegexCaseless
-    [ "^(Throttling error|Service unavailable):" -- AWS Bedrock 的非溢出错误（formatBedrockError 的可读前缀）
+    [ "^(?:(?:Throttling error|Service unavailable):|(?:限流错误|服务暂不可用)：)" -- AWS Bedrock 的非溢出错误（formatBedrockError 的可读前缀）
     , "rate limit" -- 通用限流
     , "too many requests" -- 通用的 HTTP 429 措辞
     ]

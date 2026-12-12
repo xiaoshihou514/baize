@@ -75,4 +75,4 @@ sanitizeSurrogates = id
 truncateText :: Text -> Int -> Text
 truncateText value maxLength
   | utf16Length value <= maxLength = value
-  | otherwise = T.take maxLength value <> "... [truncated " <> T.pack (show (utf16Length value - maxLength)) <> " chars]"
+  | otherwise = T.take maxLength value <> "…（已截去 " <> T.pack (show (utf16Length value - maxLength)) <> " 个字符）"

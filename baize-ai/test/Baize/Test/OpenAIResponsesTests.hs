@@ -389,7 +389,7 @@ streamTests =
     "流事件处理"
     [ testCase "终止事件之前结束的流被拒绝" $ do
         (result, _, _) <- runEvents gpt5Mini defaultResponsesStreamOptions earlyEofEvents
-        result @?= Left "OpenAI Responses stream ended before a terminal response event"
+        result @?= Left "OpenAI Responses 流结束时未收到终止事件"
     , testCase "以 completed 结束但工具调用没收到 output_item.done 时被拒绝" $ do
         let events =
               [ j "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"bash\",\"arguments\":\"\"}}"
@@ -397,7 +397,7 @@ streamTests =
               , j "{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_unfinished\",\"status\":\"completed\"}}"
               ]
         (result, _, _) <- runEvents gpt5Mini defaultResponsesStreamOptions events
-        result @?= Left "OpenAI Responses stream completed with an unfinished tool call: bash (call_1|fc_1)"
+        result @?= Left "OpenAI Responses 流结束时仍有未完成的工具调用：bash (call_1|fc_1)"
     , testCase "缺 output_index 的并行工具调用被拒绝，而不是执行混淆的调用（#9974）" $ do
         let call n = "\"type\":\"function_call\",\"id\":\"fc_" <> n <> "\",\"call_id\":\"call_" <> n <> "\",\"name\":\"bash\""
             events =
@@ -410,7 +410,7 @@ streamTests =
               , j "{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_no_output_index\",\"status\":\"completed\"}}"
               ]
         (result, _, _) <- runEvents gpt5Mini defaultResponsesStreamOptions events
-        result @?= Left "OpenAI Responses stream completed with an unfinished tool call: bash (call_a|fc_a)"
+        result @?= Left "OpenAI Responses 流结束时仍有未完成的工具调用：bash (call_a|fc_a)"
     , testCase "消息阶段：commentary 不定停止原因，final_answer 立刻定为 stop" $
         forM_
           [ (("commentary", "commentary"), [StopPending, StopPending])
@@ -452,7 +452,7 @@ streamTests =
           (_, message, _) <- runEvents gpt5Mini defaultResponsesStreamOptions [incompleteEvent reason]
           amStopReason message @?= StopError
           amRawStopReason message @?= Just ("incomplete." <> reason)
-          amErrorMessage message @?= Just ("Response incomplete: " <> reason)
+          amErrorMessage message @?= Just ("响应未完成：" <> reason)
     , testCase "failed 终止事件以提供商的错误失败" $ do
         (result, message, _) <-
           runEvents gpt5Mini defaultResponsesStreamOptions [j "{\"type\":\"response.failed\",\"response\":{\"id\":\"resp_failed\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"boom\"}}}"]
@@ -460,7 +460,7 @@ streamTests =
         amRawStopReason message @?= Just "failed"
     , testCase "error 事件带错误码与消息" $ do
         (result, _, _) <- runEvents gpt5Mini defaultResponsesStreamOptions [j "{\"type\":\"error\",\"code\":\"bad\",\"message\":\"nope\"}"]
-        result @?= Left "Error Code bad: nope"
+        result @?= Left "错误码 bad：nope"
     , testCase "output_item.done 时用完整参数替换部分参数" $ do
         let argumentsJson = "{\"path\":\"README.md\",\"content\":\"updated\"}"
         (result, message, blocks) <- runEvents gpt5Mini defaultResponsesStreamOptions (functionCallEvents argumentsJson)
@@ -477,7 +477,7 @@ streamTests =
         case amContent message of
           [AToolCall call] -> do
             tcArguments call @?= KeyMap.empty
-            assertBool "错误说明以收到的参数结尾" (maybe False (("Received arguments:\n" <> argumentsJson) `T.isSuffixOf`) (tcArgumentsError call))
+            assertBool "错误说明以收到的参数结尾" (maybe False (("参数原文预览：\n" <> argumentsJson) `T.isSuffixOf`) (tcArgumentsError call))
           other -> assertFailure ("意外的内容：" <> show other)
     , testCase "记下被移除的推理条目及原因，不记 turn_boundary" $ do
         (result, message, _) <- terminalWithTransformations (Just (A.toJSON [prefixMismatch, turnBoundary, organizationMismatch])) False
@@ -609,8 +609,8 @@ requestTests =
         amStopReason message @?= StopError
         let text = fromMaybe "" (amErrorMessage message)
         assertBool "含错误码" ("subscription_sharing_usage_limit_exceeded" `T.isInfixOf` text)
-        assertBool "含链接" ("Check your ChatGPT usage: https://chatgpt.com/settings/usage" `T.isInfixOf` text)
-        assertBool "带前缀与状态" ("OpenAI API error (429): " `T.isPrefixOf` text)
+        assertBool "含链接" ("查看 ChatGPT 用量：https://chatgpt.com/settings/usage" `T.isInfixOf` text)
+        assertBool "带前缀与状态" ("OpenAI API 错误 (429): " `T.isPrefixOf` text)
     , testCase "流失败时附上 ChatGPT 用量的链接" $ do
         (fetch, _) <-
           fakeFetch
@@ -619,11 +619,11 @@ requestTests =
             ["event: response.failed\ndata: {\"type\":\"response.failed\",\"sequence_number\":0,\"response\":{\"id\":\"resp_failed\",\"status\":\"failed\",\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"Usage limit reached.\"}}}\n\n"]
         message <- streamOpenAIResponses gpt5Mini hiContext (responsesOptions fetch) >>= streamResult
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just "subscription_sharing_usage_limit_exceeded: Usage limit reached.\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage"
+        amErrorMessage message @?= Just "subscription_sharing_usage_limit_exceeded: Usage limit reached.\n查看 ChatGPT 用量：https://chatgpt.com/settings/usage"
     , testCase "非 JSON 的错误响应体：SDK 的消息带状态" $ do
         (fetch, _) <- fakeFetch 502 [] ["Bad gateway"]
         message <- streamOpenAIResponses gpt5Mini hiContext (responsesOptions fetch) >>= streamResult
-        amErrorMessage message @?= Just "OpenAI API error (502): 502 Bad gateway"
+        amErrorMessage message @?= Just "OpenAI API 错误 (502): 502 Bad gateway"
     , testCase "Copilot 没请求推理时不发 reasoning（#2567）" $ do
         let model =
               responsesModel "github-copilot" "gpt-6-sol" "https://api.individual.githubcopilot.com" (Just emptyOpenAIResponsesCompat {orSupportsStrictMode = Just True}) $
@@ -780,7 +780,7 @@ requestTests =
           SetupFailed message -> assertFailure ("准备阶段失败：" <> show (amErrorMessage message))
         message <- streamResult stream'
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just "OpenAI Responses stream ended before a terminal response event"
+        amErrorMessage message @?= Just "OpenAI Responses 流结束时未收到终止事件"
         readIORef events
           >>= (@?= [(Just "response.created", "gpt-5-mini"), (Just "response.output_item.added", "gpt-5-mini"), (Just "response.reasoning_text.delta", "gpt-5-mini")])
     , testCase "每次失败的尝试都交给 onResponse（#12376）" $ do
@@ -803,7 +803,7 @@ requestTests =
     , testCase "没有密钥也没有认证请求头时失败" $ do
         (fetch, recorded) <- fakeFetch 200 [] []
         message <- streamOpenAIResponses gpt5Mini hiContext (withBase (\b -> b {prApiKey = Nothing}) (responsesOptions fetch)) >>= streamResult
-        amErrorMessage message @?= Just "No API key for provider: openai"
+        amErrorMessage message @?= Just "未设置 API 密钥，提供商：openai"
         readIORef recorded >>= (@?= 0) . length
     ]
   where
@@ -1008,7 +1008,7 @@ azureTests =
     , testCase "非法的基础网址以错误结束" $ do
         (message, requests) <- azureRequest gpt4oMiniAzure helloContext [completedEvent] (withBase (\b -> b {prEnv = Just (Map.fromList [("AZURE_OPENAI_BASE_URL", "not-a-url")])}))
         amStopReason message @?= StopError
-        assertBool "错误消息" (maybe False ("Invalid Azure OpenAI base URL" `T.isInfixOf`) (amErrorMessage message))
+        assertBool "错误消息" (maybe False ("Azure OpenAI 的服务地址无效" `T.isInfixOf`) (amErrorMessage message))
         length requests @?= 0
     , testCase "prompt_cache_key 截到 64 个字符，store 为 false" $ do
         (_, requests) <-
@@ -1063,7 +1063,7 @@ azureTests =
             options = withBase (\b -> b {prMaxRetries = Just 1, prOnResponse = Just (\r _ -> modifyIORef' responses (++ [r]))}) (azureOptions fetch)
         message <- streamAzureOpenAIResponses model helloContext options >>= streamResult
         amStopReason message @?= StopError
-        amErrorMessage message @?= Just "Azure OpenAI API error (429): {\"code\":429,\"message\":\"rate limited\",\"type\":\"rate_limit_error\"}"
+        amErrorMessage message @?= Just "Azure OpenAI API 错误 (429): {\"code\":429,\"message\":\"rate limited\",\"type\":\"rate_limit_error\"}"
         readIORef recorded >>= (@?= 2) . length
         readIORef responses >>= (@?= [429, 429]) . map responseStatus
     ]

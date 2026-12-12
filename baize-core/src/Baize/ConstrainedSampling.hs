@@ -42,7 +42,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Vector as V
 
--- | 提供商的严格模式不接受这个 schema，附带原因（如 "allOf schemas are unsupported"）。
+-- | 提供商的严格模式不接受这个模式，附带原因（如「不支持带有 allOf 的模式」）。
 newtype UnsupportedStrictSchema = UnsupportedStrictSchema {unsupportedReason :: Text}
   deriving (Eq, Show)
 
@@ -103,53 +103,53 @@ unsupported = Left . UnsupportedStrictSchema
 makeNodeStrict :: Maybe UnsupportedStrictSchemaKeywordCheck -> JsonValue -> Either UnsupportedStrictSchema JsonObject
 makeNodeStrict isUnsupportedKeyword value = case value of
   Object schema -> do
-    mapM_ (\k -> when (isJust (lookupKey k schema)) (unsupported (k <> " schemas are unsupported"))) unsupportedStrictSchemaKeys
+    mapM_ (\k -> when (isJust (lookupKey k schema)) (unsupported ("不支持带有 " <> k <> " 的模式"))) unsupportedStrictSchemaKeys
     case isUnsupportedKeyword of
       Just check ->
         mapM_
-          (\(k, v) -> when (check (Key.toText k) v) (unsupported (Key.toText k <> ": " <> jsonStringify v <> " is unsupported")))
+          (\(k, v) -> when (check (Key.toText k) v) (unsupported ("不支持 " <> Key.toText k <> ": " <> jsonStringify v)))
           (KeyMap.toList schema)
       Nothing -> pure ()
     -- OpenAI 的严格模式拒绝没有 type 的节点；只有 enum 的节点算有类型，只有 const 的不算。
     when (all (\k -> not (isJust (lookupKey k schema))) ["type", "anyOf", "enum"]) $
-      unsupported "schemas without a type are unsupported"
+      unsupported "不支持未声明类型的模式"
     withAnyOf <- case lookupKey "anyOf" schema of
       Nothing -> pure schema
       Just (Array variants)
         | not (V.null variants) -> do
             strictVariants <- forM (V.toList variants) \variant -> do
-              when (isStructuredSchema variant) (unsupported "object and array unions are unsupported")
+              when (isStructuredSchema variant) (unsupported "不支持包含对象或数组的联合类型")
               Object <$> makeNodeStrict isUnsupportedKeyword variant
             pure (KeyMap.insert "anyOf" (Array (V.fromList strictVariants)) schema)
-      Just _ -> unsupported "anyOf must contain at least one schema"
+      Just _ -> unsupported "anyOf 必须包含至少一个模式"
     withItems <- case lookupKey "items" withAnyOf of
       Nothing -> pure withAnyOf
-      Just (Array _) -> unsupported "tuple schemas are unsupported"
+      Just (Array _) -> unsupported "不支持元组模式"
       Just items -> do
         strictItems <- makeNodeStrict isUnsupportedKeyword items
         pure (KeyMap.insert "items" (Object strictItems) withAnyOf)
     let isObjectSchema = lookupKey "type" withItems == Just (String "object")
     when (isJust (lookupKey "properties" withItems) && not isObjectSchema) $
-      unsupported "properties require type object"
+      unsupported "只有 object 类型可以声明 properties"
     if not isObjectSchema then pure withItems else strictObject withItems
-  _ -> unsupported "boolean schemas are unsupported"
+  _ -> unsupported "不支持布尔模式"
   where
     strictObject schema = do
       case lookupKey "additionalProperties" schema of
         Just (Bool False) -> pure ()
-        Just _ -> unsupported "schema-valued or true additionalProperties is unsupported"
+        Just _ -> unsupported "additionalProperties 不得为模式或 true"
         Nothing -> pure ()
       properties <- case lookupKey "properties" schema of
         Nothing -> pure KeyMap.empty
         Just (Object props) -> pure props
-        Just _ -> unsupported "object properties must be a schema map"
+        Just _ -> unsupported "对象的 properties 必须是字段名到模式的映射"
       required <- case lookupKey "required" schema of
         Nothing -> pure []
         Just (Array keys) | Just names <- mapM textOf (V.toList keys) -> pure names
-        Just _ -> unsupported "object required must be a string array"
+        Just _ -> unsupported "对象的 required 必须是字符串数组"
       let propertyNames = map Key.toText (KeyMap.keys properties)
       unless (all (`elem` propertyNames) required) $
-        unsupported "required contains an unknown property"
+        unsupported "required 包含未声明的字段"
       strictProperties <- forM (KeyMap.toList properties) \(k, property) -> do
         strict <- makeNodeStrict isUnsupportedKeyword property
         pure
@@ -178,7 +178,7 @@ makeStrictJsonSchemaWith :: Maybe UnsupportedStrictSchemaKeywordCheck -> JsonObj
 makeStrictJsonSchemaWith isUnsupportedKeyword schema = do
   strict <- makeNodeStrict isUnsupportedKeyword (Object schema)
   if lookupKey "type" strict /= Just (String "object")
-    then unsupported "root schema must have type object"
+    then unsupported "根模式的类型必须为 object"
     else pure strict
 
 -- | 工具是否只在可能时要求严格的 JSON Schema 采样（strict: prefer）。
@@ -201,10 +201,10 @@ resolveJsonSchemaStrictSampling tool supportsStrictMode isUnsupportedKeyword = c
         Right _ -> Right True
         Left (UnsupportedStrictSchema reason)
           | strictness == StrictRequire ->
-              Left ("Tool \"" <> toolName tool <> "\" requires JSON-schema constrained sampling, but " <> reason <> ".")
+              Left ("工具「" <> toolName tool <> "」要求按 JSON Schema 约束采样，但无法启用：" <> reason)
           | otherwise -> Right False
     | strictness == StrictRequire ->
-        Left ("Tool \"" <> toolName tool <> "\" requires JSON-schema constrained sampling, but strict tools are unsupported.")
+        Left ("工具「" <> toolName tool <> "」要求按 JSON Schema 约束采样，但提供商不支持严格工具模式")
     | otherwise -> Right False
   _ -> Right False
 
@@ -230,27 +230,27 @@ resolveGrammarConstrainedSampling tool supportsOpenAIGrammarTools = case toolCon
         (format, definition) <- case (usable OpenAILark, usable OpenAIRegex) of
           (Just lark, _) -> Right (OpenAILark, lark)
           (Nothing, Just regex) -> Right (OpenAIRegex, regex)
-          (Nothing, Nothing) -> Left (cannotUse "no supported grammar variant was provided")
+          (Nothing, Nothing) -> Left (cannotUse "未提供受支持的语法形式")
         inputProperty <- either (Left . cannotUse) Right (inferGrammarInputProperty tool)
         Right (Just (GrammarConstrainedSampling format definition inputProperty))
   _ -> Right Nothing
   where
-    cannotUse reason = "Tool \"" <> toolName tool <> "\" cannot use grammar constrained sampling: " <> reason <> "."
+    cannotUse reason = "工具「" <> toolName tool <> "」无法按语法约束采样：" <> reason
 
 inferGrammarInputProperty :: Tool -> Either Text Text
 inferGrammarInputProperty tool = do
   let schema = toolParameters tool
   when (lookupKey "type" schema /= Just (String "object")) $
-    Left "grammar constrained sampling requires an object parameter schema"
+    Left "参数模式必须是对象"
   inputProperty <- case lookupKey "required" schema of
     Just (Array names) | [String name] <- V.toList names -> Right name
-    _ -> Left "grammar constrained sampling requires exactly one required string property"
+    _ -> Left "参数模式必须恰好有一个必填字符串字段"
   property <- case lookupKey "properties" schema of
     Just (Object properties) | Just p <- lookupKey inputProperty properties, p /= Null, p /= Bool False -> Right p
-    _ -> Left ("grammar constrained sampling requires a properties entry for " <> inputProperty)
+    _ -> Left ("properties 中必须声明字段「" <> inputProperty <> "」")
   case property of
     Object p | lookupKey "type" p == Just (String "string") -> Right inputProperty
-    _ -> Left ("grammar constrained sampling property " <> inputProperty <> " must have type string")
+    _ -> Left ("字段「" <> inputProperty <> "」的类型必须为 string")
 
 -- | 各语法约束工具的名字到它的输入属性。
 createGrammarToolInputProperties :: [Tool] -> Bool -> Either Text (Map Text Text)
@@ -262,7 +262,7 @@ createGrammarToolInputProperties tools supportsOpenAIGrammarTools = do
 getGrammarToolInput :: Text -> JsonObject -> Text -> Either Text Text
 getGrammarToolInput toolName' arguments inputProperty = case lookupKey inputProperty arguments of
   Just (String input) -> Right input
-  _ -> Left ("Grammar tool call \"" <> toolName' <> "\" requires argument \"" <> inputProperty <> "\" to be a string.")
+  _ -> Left ("语法工具调用「" <> toolName' <> "」的参数「" <> inputProperty <> "」必须是字符串")
 
 -- | 流式语法工具输入与它的 JSON 参数文本之间的缓冲。输入按块倒序保存，追加只花费与增量成正比的时间。
 data GrammarToolInputJsonBuffer = GrammarToolInputJsonBuffer
@@ -305,13 +305,13 @@ closeGrammarToolInputJson buffer inputProperty finalInput
         Nothing -> Right ""
         Just final -> case T.stripPrefix streamed final of
           Just suffix -> Right suffix
-          Nothing -> Left ("grammar tool input for property \"" <> inputProperty <> "\" changed non-monotonically")
+          Nothing -> Left ("语法工具字段「" <> inputProperty <> "」的最终输入与已收到的前缀不符")
       let (start, started) = jsonStart buffer inputProperty
           input = maybe streamed id finalInput
       Right (started {gbChunks = [input], gbClosed = True}, Just (start <> escapedBody rest <> "\"}"))
 
 changedAfterClose :: Text -> Text
-changedAfterClose inputProperty = "grammar tool input for property \"" <> inputProperty <> "\" changed after it was closed"
+changedAfterClose inputProperty = "语法工具字段「" <> inputProperty <> "」的输入结束后又发生变化"
 
 -- JSON 参数文本的开头，只给一次。
 jsonStart :: GrammarToolInputJsonBuffer -> Text -> (Text, GrammarToolInputJsonBuffer)

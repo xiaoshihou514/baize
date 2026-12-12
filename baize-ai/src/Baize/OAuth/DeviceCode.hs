@@ -9,7 +9,7 @@ module Baize.OAuth.DeviceCode
 
 import Baize.Abort (AbortSignal, isAborted)
 import Baize.Errors (failWith)
-import Baize.OAuth.Runtime (OAuthRuntime (..))
+import Baize.OAuth.Runtime (OAuthRuntime (..), loginCancelledMessage)
 import Control.Exception (SomeException, catch, throwIO)
 import Control.Monad (when)
 import Data.Text (Text)
@@ -47,15 +47,12 @@ defaultDeviceCodePollOptions signal poll =
     , pollSignal = signal
     }
 
-cancelMessage :: Text
-cancelMessage = "Login cancelled"
-
 timeoutMessage :: Text
-timeoutMessage = "Device flow timed out"
+timeoutMessage = "设备码登录超时"
 
 slowDownTimeoutMessage :: Text
 slowDownTimeoutMessage =
-  "Device flow timed out after one or more slow_down responses. This is often caused by clock drift in WSL or VM environments. Please sync or restart the VM clock and try again."
+  "收到至少一次 slow_down 响应后，设备码登录超时。常见原因是 WSL 或虚拟机的时钟不准。请同步时钟或重启虚拟机后重试。"
 
 minimumIntervalMs :: Int
 minimumIntervalMs = 1000
@@ -90,14 +87,14 @@ pollDeviceCodeFlow runtime options = do
       sleepWithin intervalMs = do
         remaining <- remainingMs
         let duration = maybe intervalMs (min intervalMs) remaining
-        abortableSleep runtime signal duration cancelMessage
+        abortableSleep runtime signal duration loginCancelledMessage
       loop intervalMs slowDowns = do
         remaining <- remainingMs
         if maybe False (<= 0) remaining
           then timedOut slowDowns
           else do
             aborted <- isAborted signal
-            when aborted (failWith cancelMessage)
+            when aborted (failWith loginCancelledMessage)
             pollOnce options >>= \case
               PollComplete value -> pure value
               PollFailed message -> failWith message

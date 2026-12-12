@@ -125,7 +125,7 @@ imageValue image = do
     "image/png" -> Right "png"
     "image/gif" -> Right "gif"
     "image/webp" -> Right "webp"
-    other -> Left ("Unknown image type: " <> other)
+    other -> Left ("未知的图像类型：" <> other)
   pure (A.object [("format", A.String format), ("source", A.object [("bytes", A.String (icData image))])])
 
 imageBlock :: ImageContent -> Either Text JsonValue
@@ -333,7 +333,7 @@ convertToolConfig tools toolChoice supportsStrictMode disablePreferredStrictTool
         if disablePreferredStrictTools && preferred
           then Right False
           else resolveJsonSchemaStrictSampling tool supportsStrictMode Nothing
-      schema <- either (\_ -> Left ("Tool \"" <> toolName tool <> "\" has an unsupported strict schema")) Right (getJsonSchemaToolParameters tool strict)
+      schema <- either (\_ -> Left ("工具「" <> toolName tool <> "」的严格模式不受支持")) Right (getJsonSchemaToolParameters tool strict)
       let spec =
             A.object $
               [ ("name", A.String (toolName tool))
@@ -441,4 +441,3 @@ buildAdditionalModelRequestFields model govCloud extra
             , A.object ([("type", "enabled"), ("budget_tokens", A.toJSON (thinkingBudget level (beThinkingBudgets extra)))] ++ displayField)
             )
               : [("anthropic_beta", A.toJSON ["interleaved-thinking-2025-05-14" :: Text]) | fromMaybe True (beInterleavedThinking extra)]
-

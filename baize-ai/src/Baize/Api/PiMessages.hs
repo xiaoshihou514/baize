@@ -113,7 +113,7 @@ streamPiMessages model context options =
     attachDiagnostics sink $ do
       apiKey <- case prApiKey (streamBase options) of
         Just key | not (T.null key) -> pure key
-        _ -> failWith ("No API key provided for provider \"" <> modelProviderOf model <> "\"")
+        _ -> failWith ("未设置 API 密钥，提供商：" <> modelProviderOf model)
       let extra = streamExtra options
           url = trimTrailingSlashes (modelBaseUrlOf model) <> "/messages" <> (if pmDebug extra == Just True then "?debug=1" else "")
       cacheRetention <- resolveCacheRetention (streamCacheRetention options) (prEnv (streamBase options)) Nothing
@@ -149,7 +149,7 @@ streamPiMessages model context options =
         when done (writeIORef finished True)
         pure (not done)
       done <- readIORef finished
-      unless done $ failWith (modelProviderOf model <> " stream ended without a terminal event")
+      unless done $ failWith (modelProviderOf model <> " 流结束时未收到终止事件")
 
 -- 后端拒绝时把诊断细节记到回复上，再交给通用的错误处理。取消时不记。
 attachDiagnostics :: Sink 'Pending -> IO () -> IO ()
@@ -179,7 +179,7 @@ streamPiMessagesSimple model context options =
 -- 一个线上事件。返回 True 表示流已结束。
 handleEvent :: Response -> IORef (IntMap.IntMap ToolCallArgumentsStream) -> JsonValue -> IO Bool
 handleEvent response toolArguments value = do
-  event <- either (failWith . ("Invalid pi-messages event: " <>) . T.pack) pure (parseEither parseObject value)
+  event <- either (failWith . ("pi-messages 事件无效：" <>) . T.pack) pure (parseEither parseObject value)
   kind <- either (failWith . T.pack) pure (parseEither (.: "type") event)
   message <- currentMessage response
   let contentCount = length (amContent message)
@@ -187,12 +187,12 @@ handleEvent response toolArguments value = do
   index <- case parseEither (.:? "contentIndex") event of
     Right (Just (i :: Int))
       | i < 0 || i > (if "_start" `T.isSuffixOf` kind then contentCount else contentCount - 1) ->
-          failWith ("Invalid contentIndex " <> T.pack (show i) <> " in pi-messages " <> kind <> " event")
+          failWith ("pi-messages 的 " <> kind <> " 事件含有无效的 contentIndex：" <> T.pack (show i))
       | otherwise -> pure i
     Right Nothing
       | kind `elem` ["start", "done", "error"] -> pure 0
-      | otherwise -> failWith ("Invalid contentIndex null in pi-messages " <> kind <> " event")
-    Left err -> failWith ("Invalid contentIndex in pi-messages " <> kind <> " event: " <> T.pack err)
+      | otherwise -> failWith ("pi-messages 的 " <> kind <> " 事件不允许 contentIndex 为 null")
+    Left err -> failWith ("pi-messages 的 " <> kind <> " 事件含有无效的 contentIndex：" <> T.pack err)
   let field :: A.FromJSON a => A.Key -> IO a
       field name = either (failWith . T.pack) pure (parseEither (.: name) event)
       optionalField :: A.FromJSON a => A.Key -> IO (Maybe a)
@@ -250,7 +250,7 @@ handleEvent response toolArguments value = do
         "stop" -> pure DoneStop
         "length" -> pure DoneLength
         "toolUse" -> pure DoneToolUse
-        other -> failWith ("Invalid pi-messages done reason: " <> other)
+        other -> failWith ("pi-messages 的 done 事件原因无效：" <> other)
       finishWith event
       succeed response doneReason
       pure True
@@ -264,10 +264,10 @@ handleEvent response toolArguments value = do
       adjustResponse response (\m -> m {amErrorMessage = errorMessage})
       emitError (responseSink response) errorReason
       pure True
-    other -> failWith ("Unknown pi-messages event type: " <> other)
+    other -> failWith ("未知的 pi-messages 事件类型：" <> other)
   where
     parseObject :: JsonValue -> Parser JsonObject
-    parseObject = A.withObject "pi-messages event" pure
+    parseObject = A.withObject "pi-messages 事件" pure
     -- 终止事件带的用量、响应标识、实际模型、思考等级与改写摘要。
     finishWith event = do
       let get :: A.FromJSON a => A.Key -> Maybe a

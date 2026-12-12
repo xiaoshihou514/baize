@@ -418,7 +418,7 @@ renderResponsesTranscript target context allowedToolCallProviders options = do
       AThinking block -> case thSignature block of
         Just signature | not (T.null signature) -> case A.eitherDecodeStrict (TE.encodeUtf8 signature) of
           Right item -> Right (textBlockIndex, item : acc)
-          Left err -> Left ("Invalid reasoning item in thinking signature: " <> T.pack err)
+          Left err -> Left ("思考签名中的思考项无效：" <> T.pack err)
         _ -> Right (textBlockIndex, acc)
       AText block -> do
         let parsed = parseTextSignature (txSignature block)

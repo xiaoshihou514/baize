@@ -124,7 +124,7 @@ sdkEventSource response = do
               | maybe False ("thread." `T.isPrefixOf`) (sseEvent event) -> loop
               | T.null (T.strip payload) -> loop
               | otherwise -> case A.eitherDecodeStrict (TE.encodeUtf8 payload) of
-                  Left err -> failWith ("Could not parse SSE event data: " <> T.pack err)
+                  Left err -> failWith ("无法解析 SSE 事件数据：" <> T.pack err)
                   Right value
                     | Just err <- jsonValueObject value >>= jsonLookup "error"
                     , truthy err ->
@@ -148,9 +148,9 @@ sdkMessage :: Maybe Int -> Maybe JsonValue -> Maybe Text -> Text
 sdkMessage status err fallback =
   case (status, msg) of
     (Just code, Just text) -> T.pack (show code) <> " " <> text
-    (Just code, Nothing) -> T.pack (show code) <> " status code (no body)"
+    (Just code, Nothing) -> T.pack (show code) <> " 状态码（无响应体）"
     (Nothing, Just text) -> text
-    (Nothing, Nothing) -> "(no status code or body)"
+    (Nothing, Nothing) -> "没有状态码或响应体"
   where
     msg = nonEmpty $ case err of
       Just value
@@ -169,9 +169,9 @@ formatSdkError :: Maybe Text -> SomeException -> Text
 formatSdkError prefix e
   | Just statusError <- fromException e = formatStatusError statusError
   | Just (SdkStreamError message) <- fromException e = message
-  | Just TimedOut {} <- fromException e = "Request timed out."
+  | Just TimedOut {} <- fromException e = "请求超时"
   | Just (connectionError :: H.HttpException) <- fromException e =
-      "Connection error.: " <> T.strip (T.pack (displayException connectionError))
+      "连接错误：" <> T.strip (T.pack (displayException connectionError))
   | otherwise = errorMessageOf e
   where
     formatStatusError statusError =

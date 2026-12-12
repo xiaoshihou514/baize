@@ -55,7 +55,7 @@ data AdapterContext = AdapterContext
   , adapterSignal :: !AbortSignal
   -- ^ 调用方的取消信号；没有时永不触发。
   , adapterErrorPrefix :: Maybe Text
-  -- ^ HTTP 错误消息的前缀，例如 "Mistral API error"。没有时消息形如 "<状态> <响应体>"。
+  -- ^ HTTP 错误消息的前缀，例如「Mistral API 错误」。没有时消息形如「<状态> <响应体>」。
   }
 
 -- | 在后台运行一个适配器的生产者，返回它的流。
@@ -79,15 +79,15 @@ runAdapter model options errorPrefix produce = do
       aborted <- isAborted (adapterSignal context)
       let reason = if aborted then ErrorAborted else ErrorError
           message = case fromException e of
-            Just Aborted {} -> "Request was aborted"
+            Just Aborted {} -> "请求已取消"
             _ -> formatProviderError errorPrefix e
       emitErrorWith sink reason message
 
--- | 选项里的 API 密钥；没有时抛出与上游相同的错误。
+-- | 选项里的 API 密钥；没有时抛出错误。
 requireApiKey :: AdapterContext -> IO Text
 requireApiKey context = case prApiKey (adapterOptions context) of
   Just key | not (T.null key) -> pure key
-  _ -> failWith ("No API key for provider: " <> adapterProvider context)
+  _ -> failWith ("未设置 API 密钥，提供商：" <> adapterProvider context)
 
 -- | 组装请求头，优先级从低到高：身份请求头、适配器的默认请求头、模型的请求头、请求选项的请求头。
 -- 名字不区分大小写；请求选项里值为 Nothing 的项删除下层的同名请求头。
@@ -142,7 +142,7 @@ forEachSseJson response handler = forEachSse response $ \event -> do
     else case parseJsonWithRepair payload of
       Right value -> handler (sseEvent event) value
       Left err ->
-        failWith ("Could not parse SSE event " <> maybe "message" id (sseEvent event) <> ": " <> T.pack err <> "; data=" <> sseData event)
+        failWith ("无法解析 SSE 事件 " <> maybe "message" id (sseEvent event) <> "：" <> T.pack err <> "；data=" <> sseData event)
 
 -- | 缓存保留偏好：请求的设置优先；否则 PI_CACHE_RETENTION=long 表示 long；否则用给定的默认值。
 resolveCacheRetention :: Maybe CacheRetention -> Maybe ProviderEnv -> Maybe CacheRetention -> IO (Maybe CacheRetention)

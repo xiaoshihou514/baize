@@ -92,17 +92,23 @@ toolArgumentsTests =
         let raw = "{\"action\":\"apply\",\"actions\":[{\"kind\":\"seek\",\"time\":.5}]}"
             result = parseToolCallArguments (Just raw)
         toolArguments result @?= KeyMap.empty
-        assertBool "错误里带有收到的原文" (maybe False ("\n\nReceived arguments:\n" `T.isInfixOf`) (toolArgumentsError result))
+        assertBool "错误里带有原文预览" (maybe False ("\n\n参数原文预览：\n" `T.isInfixOf`) (toolArgumentsError result))
         assertBool "错误以原文结尾" (maybe False (raw `T.isSuffixOf`) (toolArgumentsError result))
     , testCase "不补全截断的 JSON" $ do
         let raw = "{\"kind\":\"seek\",\"clipId\":\"clip-fl"
             result = parseToolCallArguments (Just raw)
         toolArguments result @?= KeyMap.empty
         assertBool "错误以原文结尾" (maybe False (raw `T.isSuffixOf`) (toolArgumentsError result))
+    , testCase "语法错误只附前 256 个字符" $ do
+        let raw = "{\"body\":\"" <> T.replicate 512 "长" <> "不要回显这个结尾"
+            result = parseToolCallArguments (Just raw)
+        toolArguments result @?= KeyMap.empty
+        fmap (snd . T.breakOn "\n\n参数原文预览：\n") (toolArgumentsError result)
+          @?= Just ("\n\n参数原文预览：\n" <> T.take 256 raw <> "…")
     , testCase "拒绝不是对象的 JSON" $ do
         let result = parseToolCallArguments (Just "[1,2]")
         toolArguments result @?= KeyMap.empty
-        toolArgumentsError result @?= Just "Tool arguments must be a JSON object\n\nReceived arguments:\n[1,2]"
+        toolArgumentsError result @?= Just "工具参数必须是 JSON 对象"
     , testCase "null 也不是对象" $
         assertBool "报告错误" (isJust (toolArgumentsError (parseToolCallArguments (Just "null"))))
     ]

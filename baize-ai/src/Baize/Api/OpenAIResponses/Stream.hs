@@ -164,14 +164,14 @@ processResponsesStream model options output nextEvent = do
             loop
   loop
   final <- readIORef state
-  unless (ssSawTerminal final) $ failWith "OpenAI Responses stream ended before a terminal response event"
+  unless (ssSawTerminal final) $ failWith "OpenAI Responses 流结束时未收到终止事件"
   -- 智能体会执行最终消息里的每个工具调用。没收到 output_item.done 的调用的参数可能被截断或混淆，
   -- 例如不合规的服务端省略 output_index 时，所以拒绝交出它们。
   message <- responsesOutputMessage output
   when (amStopReason message == StopToolUse) $
     case ssUnfinished final of
       (index : _) | (AToolCall call : _) <- drop index (amContent message) ->
-        failWith ("OpenAI Responses stream completed with an unfinished tool call: " <> tcName call <> " (" <> tcId call <> ")")
+        failWith ("OpenAI Responses 流结束时仍有未完成的工具调用：" <> tcName call <> " (" <> tcId call <> ")")
       _ -> pure ()
 
 -- 事件里的字段。
@@ -244,7 +244,7 @@ handleEvent model options output state event = case textField "type" event of
   Just "response.completed" -> forM_ (objectField "response" event) finalizeResponse
   Just "response.incomplete" -> forM_ (objectField "response" event) finalizeResponse
   Just "error" ->
-    failWith ("Error Code " <> templateValue (field "code" event) <> ": " <> templateValue (field "message" event))
+    failWith ("错误码 " <> templateValue (field "code" event) <> "：" <> templateValue (field "message" event))
   Just "response.failed" -> do
     modifyIORef' state (\s -> s {ssSawTerminal = True})
     let response = objectField "response" event
@@ -255,10 +255,10 @@ handleEvent model options output state event = case textField "type" event of
           Just value | truthy value -> templateValue (Just value)
           _ -> fallback
     failWith $ case errorObject of
-      Just err -> orDefault "unknown" (field "code" err) <> ": " <> orDefault "no message" (field "message" err)
+      Just err -> orDefault "未知错误码" (field "code" err) <> ": " <> orDefault "没有错误说明" (field "message" err)
       Nothing -> case details >>= truthyText "reason" of
-        Just reason -> "incomplete: " <> reason
-        Nothing -> "Unknown error (no error details in response)"
+        Just reason -> "响应未完成：" <> reason
+        Nothing -> "未知错误（响应没有提供错误详情）"
   _ -> pure ()
   where
     outputIndex :: Maybe Int
@@ -510,11 +510,11 @@ mapStopReason status incompleteReason = case status of
     | otherwise ->
         Right
           ( StopError
-          , Just (maybe "Response incomplete without a provider reason" ("Response incomplete: " <>) incompleteReason)
+          , Just (maybe "响应未完成，提供商未说明原因" ("响应未完成：" <>) incompleteReason)
           )
   Just "failed" -> Right (StopError, Nothing)
   Just "cancelled" -> Right (StopError, Nothing)
   -- 这两个状态不太对劲……
   Just "in_progress" -> Right (StopStop, Nothing)
   Just "queued" -> Right (StopStop, Nothing)
-  Just other -> Left ("Unhandled stop reason: " <> other)
+  Just other -> Left ("无法处理的停止原因：" <> other)

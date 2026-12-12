@@ -154,6 +154,7 @@ library
       Baize.Providers.MoonshotAICn
       Baize.Providers.Nvidia
       Baize.Providers.OpenAI
+      Baize.Providers.OpenAICompatible
       Baize.Providers.OpenAICodex
       Baize.Providers.OpenCode
       Baize.Providers.OpenCodeGo
@@ -237,6 +238,7 @@ test-suite baize-ai-test
       Baize.Test.OAuthTests
       Baize.Test.OpenAICodexTests
       Baize.Test.OpenAICompletionsTests
+      Baize.Test.OpenAICompatibleTests
       Baize.Test.OpenAIResponsesTests
       Baize.Test.PiMessagesTests
       Baize.Test.ProvidersTests

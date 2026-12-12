@@ -91,7 +91,7 @@ openaiCodexOAuthWith runtime =
         case method of
           "device_code" -> loginDeviceCode runtime interaction
           "browser" -> loginBrowser runtime interaction options
-          other -> failWith ("Unknown OpenAI Codex login method: " <> other)
+          other -> failWith ("未知的 OpenAI Codex 登录方式：" <> other)
     , oauthRefresh = \credential signal -> refreshAccessToken runtime (oaRefresh credential) signal >>= credentialFromToken
     , oauthToAuth = \credential -> pure emptyModelAuth {authApiKey = Just (oaAccess credential)}
     }
@@ -117,7 +117,7 @@ accountIdOf access =
 
 credentialFromToken :: OAuthToken -> IO OAuthCredential
 credentialFromToken (OAuthToken access refresh expires) = case accountIdOf access of
-  Nothing -> failWith "Failed to extract accountId from token"
+  Nothing -> failWith "无法从令牌中提取账户标识 accountId"
   Just accountId ->
     pure OAuthCredential {oaAccess = access, oaRefresh = refresh, oaExpires = expires, oaExtra = objectFromList [("accountId", A.String accountId)]}
 
@@ -129,11 +129,11 @@ readTokenResponse runtime response operation = do
   unless (responseOk response) $ do
     let text = responseText response
     failWith
-      ( "OpenAI Codex token "
+      ( "OpenAI Codex 令牌"
           <> operation
-          <> " failed ("
+          <> "失败（HTTP "
           <> T.pack (show (oauthStatus response))
-          <> "): "
+          <> "）："
           <> (if T.null text then oauthStatusText response else text)
       )
   json <- either (failWith . T.pack) pure (A.eitherDecodeStrict (oauthBody response))
@@ -142,7 +142,7 @@ readTokenResponse runtime response operation = do
     (Just access, Just refresh, Just expiresIn) -> do
       now <- runtimeNow runtime
       pure (OAuthToken access refresh (now + floor (expiresIn * 1000)))
-    _ -> failWith ("OpenAI Codex token " <> operation <> " response missing fields: " <> stringify (Just json))
+    _ -> failWith ("OpenAI Codex 令牌" <> operation <> "响应缺少必要字段：" <> stringify (Just json))
 
 formHeaders :: [(Text, Text)]
 formHeaders = [("Content-Type", "application/x-www-form-urlencoded")]
@@ -165,15 +165,15 @@ exchangeAuthorizationCode runtime code verifier redirect signal = do
         , ("code_verifier", verifier)
         , ("redirect_uri", redirect)
         ]
-  readTokenResponse runtime response "exchange" >>= credentialFromToken
+  readTokenResponse runtime response "交换" >>= credentialFromToken
 
 refreshAccessToken :: OAuthRuntime -> Text -> AbortSignal -> IO OAuthToken
 refreshAccessToken runtime refresh signal = do
   response <-
     try @SomeException
       (oauthPostForm runtime signal tokenUrl formHeaders [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", clientId)])
-      >>= either (\e -> failWith ("OpenAI Codex token refresh error: " <> formatThrownValue e)) pure
-  readTokenResponse runtime response "refresh"
+      >>= either (\e -> failWith ("OpenAI Codex 令牌刷新出错：" <> formatThrownValue e)) pure
+  readTokenResponse runtime response "刷新"
 
 -- 设备授权 id、用户码与轮询间隔（秒）。
 data DeviceAuthInfo = DeviceAuthInfo Text Text Double
@@ -183,13 +183,13 @@ startDeviceAuth runtime signal = do
   response <- cancelledOnAbort signal (oauthPostJson runtime signal deviceUserCodeUrl jsonHeaders [("client_id", A.String clientId)])
   unless (responseOk response) $
     if oauthStatus response == 404
-      then failWith "OpenAI Codex device code login is not enabled for this server. Use browser login or verify the server URL."
+      then failWith "此服务器未启用 OpenAI Codex 设备码登录。请改用浏览器登录，或检查服务器网址。"
       else
         let body = responseText response
          in failWith
-              ( "OpenAI Codex device code request failed with status "
+              ( "OpenAI Codex 设备码请求失败，HTTP 状态码 "
                   <> T.pack (show (oauthStatus response))
-                  <> (if T.null body then "" else ": " <> body)
+                  <> (if T.null body then "" else "：" <> body)
               )
   json <- either (failWith . T.pack) pure (A.eitherDecodeStrict (oauthBody response))
   let object = jsonValueObject json
@@ -200,7 +200,7 @@ startDeviceAuth runtime signal = do
   case (object >>= nonEmptyStringField "device_auth_id", object >>= nonEmptyStringField "user_code", intervalSeconds) of
     (Just authId, Just userCode, Just interval)
       | not (isNaN interval || isInfinite interval) && interval >= 0 -> pure (DeviceAuthInfo authId userCode interval)
-    _ -> failWith ("Invalid OpenAI Codex device code response: " <> stringify (Just json))
+    _ -> failWith ("OpenAI Codex 设备码响应无效：" <> stringify (Just json))
 
 pollDeviceAuth :: OAuthRuntime -> DeviceAuthInfo -> AbortSignal -> IO (Text, Text)
 pollDeviceAuth runtime (DeviceAuthInfo authId userCode interval) signal =
@@ -223,7 +223,7 @@ pollDeviceAuth runtime (DeviceAuthInfo authId userCode interval) signal =
                 let object = jsonValueObject json
                 pure $ case (object >>= nonEmptyStringField "authorization_code", object >>= nonEmptyStringField "code_verifier") of
                   (Just code, Just verifier) -> PollComplete (code, verifier)
-                  _ -> PollFailed ("Invalid OpenAI Codex device auth token response: " <> stringify (Just json))
+                  _ -> PollFailed ("OpenAI Codex 设备授权令牌响应无效：" <> stringify (Just json))
             | status == 403 || status == 404 -> pure PollPending
             | otherwise -> do
                 let errorCode = do
@@ -237,9 +237,9 @@ pollDeviceAuth runtime (DeviceAuthInfo authId userCode interval) signal =
                   Just "slow_down" -> PollSlowDown Nothing
                   _ ->
                     PollFailed
-                      ( "OpenAI Codex device auth failed with status "
+                      ( "OpenAI Codex 设备授权失败，HTTP 状态码 "
                           <> T.pack (show status)
-                          <> (if T.null body then "" else ": " <> body)
+                          <> (if T.null body then "" else "：" <> body)
                       )
       }
 
@@ -304,10 +304,10 @@ loginBrowser runtime interaction options = do
           FromManual input -> do
             let parsed = parseAuthorizationInput input
             case presentText (inputState parsed) of
-              Just parsedState | parsedState /= state -> failWith "State mismatch"
+              Just parsedState | parsedState /= state -> failWith "OAuth 状态参数 state 不匹配"
               _ -> pure ()
             pure (inputCode parsed)
         case presentText code of
-          Nothing -> failWith "Missing authorization code"
+          Nothing -> failWith "缺少授权码"
           Just presentCode -> exchangeAuthorizationCode runtime presentCode (pkceVerifier pkce) redirectUri signal
   run `finally` mapM_ callbackClose callback

@@ -128,19 +128,19 @@ encodeHeader (name, value) = B.singleton (fromIntegral (B.length nameBytes)) <> 
 -- | 解码一条完整的消息（字节数必须恰好是它的总长度），校验两个 CRC。
 decodeMessage :: B.ByteString -> Either Text EventMessage
 decodeMessage bytes
-  | byteLength < minimumMessageLength = Left "Provided message too short to accommodate event stream message overhead"
-  | fromIntegral (word32At 0 bytes) /= byteLength = Left "Reported message length does not match received message length"
+  | byteLength < minimumMessageLength = Left "消息长度不足，无法容纳事件流的固定字段"
+  | fromIntegral (word32At 0 bytes) /= byteLength = Left "消息声明的长度与实际收到的长度不符"
   | expectedPrelude /= actualPrelude =
       Left
-        ( "The prelude checksum specified in the message ("
+        ( "消息头段声明的校验和（"
             <> showText expectedPrelude
-            <> ") does not match the calculated CRC32 checksum ("
+            <> "）与算出的 CRC32 校验和（"
             <> showText actualPrelude
-            <> ")"
+            <> "）不符"
         )
   | expectedMessage /= actualMessage =
-      Left ("The message checksum (" <> showText actualMessage <> ") did not match the expected value of " <> showText expectedMessage)
-  | headerLength > byteLength - minimumMessageLength = Left "Reported header length exceeds the message length"
+      Left ("消息校验和（" <> showText actualMessage <> "）不符，应为 " <> showText expectedMessage)
+  | headerLength > byteLength - minimumMessageLength = Left "声明的标头长度超过消息的可用长度"
   | otherwise = do
       headers <- decodeHeaders (B.take headerLength (B.drop preludeLength bytes))
       pure EventMessage {messageHeaders = headers, messagePayload = B.take (byteLength - minimumMessageLength - headerLength) (B.drop (preludeLength + headerLength) bytes)}
@@ -162,7 +162,7 @@ decodeHeaders bytes
       let nameLength = fromIntegral (B.head bytes)
           name = TE.decodeUtf8With lenientDecode (B.take nameLength (B.drop 1 bytes))
           rest = B.drop (1 + nameLength) bytes
-      (tag, valueBytes) <- maybe (Left "Truncated event stream header") Right (B.uncons rest)
+      (tag, valueBytes) <- maybe (Left "事件流标头不完整") Right (B.uncons rest)
       (value, remaining) <- decodeValue tag valueBytes
       ((name, value) :) <$> decodeHeaders remaining
 
@@ -178,23 +178,23 @@ decodeValue tag bytes = case tag of
   7 -> sized (HeaderString . TE.decodeUtf8With lenientDecode)
   8 -> fixed 8 (HeaderTimestamp . fromIntegral . decodeSigned)
   9 -> fixed 16 HeaderUuid
-  other -> Left ("Unrecognized header type tag: " <> T.pack (show other))
+  other -> Left ("无法识别的标头类型标记：" <> T.pack (show other))
   where
     fixed width build
-      | B.length bytes < width = Left "Truncated event stream header"
+      | B.length bytes < width = Left "事件流标头不完整"
       | otherwise = Right (build (B.take width bytes), B.drop width bytes)
     sized build
-      | B.length bytes < 2 = Left "Truncated event stream header"
+      | B.length bytes < 2 = Left "事件流标头不完整"
       | otherwise =
           let size = fromIntegral (readWord (B.take 2 bytes))
               rest = B.drop 2 bytes
-           in if B.length rest < size then Left "Truncated event stream header" else Right (build (B.take size rest), B.drop size rest)
+           in if B.length rest < size then Left "事件流标头不完整" else Right (build (B.take size rest), B.drop size rest)
 
 -- | 从缓冲里取出全部完整的消息，返回它们与剩下的不完整字节。
 takeMessages :: B.ByteString -> Either Text ([EventMessage], B.ByteString)
 takeMessages buffer
   | B.length buffer < 4 = Right ([], buffer)
-  | total < minimumMessageLength = Left "Provided message too short to accommodate event stream message overhead"
+  | total < minimumMessageLength = Left "消息长度不足，无法容纳事件流的固定字段"
   | B.length buffer < total = Right ([], buffer)
   | otherwise = do
       message <- decodeMessage (B.take total buffer)
@@ -211,7 +211,7 @@ forEachEventMessage readChunk handler = loop B.empty
     loop buffer = do
       chunk <- readChunk
       if B.null chunk
-        then if B.null buffer then pure () else failWith "Truncated event message received."
+        then if B.null buffer then pure () else failWith "收到不完整的事件消息"
         else case takeMessages (buffer <> chunk) of
           Left err -> failWith err
           Right (messages, rest) -> dispatch messages >>= \continue -> if continue then loop rest else pure ()

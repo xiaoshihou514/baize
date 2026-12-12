@@ -101,7 +101,7 @@ resolveAzureBaseUrl modelBaseUrl env = do
   case resolved of
     Nothing ->
       failWith
-        "Azure OpenAI base URL is required. Set AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME, or pass azureBaseUrl, azureResourceName, or model.baseUrl."
+        "必须设置 Azure OpenAI 的服务地址。请设置 AZURE_OPENAI_BASE_URL 或 AZURE_OPENAI_RESOURCE_NAME，或传入 azureBaseUrl、azureResourceName 或 model.baseUrl。"
     Just baseUrl -> either failWith pure (normalizeAzureBaseUrl baseUrl)
   where
     nonEmpty (Just value) | not (T.null value) = Just value
@@ -109,11 +109,11 @@ resolveAzureBaseUrl modelBaseUrl env = do
 
 -- | 规范化 Azure 的 baseUrl：Azure 主机的基础路径为空、/、/openai 或 /openai/v1/responses 时
 -- 换成 /openai/v1 并去掉查询串，让实现能接上 /deployments/<model>/… 与 ?api-version=v1。
--- 不是合法 URL 时给出上游的错误消息。
+-- 无法解析服务地址时说明原因。
 normalizeAzureBaseUrl :: Text -> Either Text Text
 normalizeAzureBaseUrl baseUrl = case parseAbsoluteURI (T.unpack trimmed) of
   Just uri | Just authority <- uriAuthority uri -> Right (stripSlashes (render (adjust authority uri)))
-  _ -> Left ("Invalid Azure OpenAI base URL: " <> baseUrl)
+  _ -> Left ("Azure OpenAI 的服务地址无效：" <> baseUrl)
   where
     trimmed = stripSlashes (T.strip baseUrl)
     stripSlashes = T.dropWhileEnd (== '/')

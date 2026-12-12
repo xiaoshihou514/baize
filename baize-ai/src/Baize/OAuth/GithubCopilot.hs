@@ -134,7 +134,7 @@ parseModelCatalog :: JsonValue -> Bool -> IO ModelCatalog
 parseModelCatalog raw allowPolicyFallback = do
   items <- case jsonValueObject raw >>= jsonLookup "data" >>= jsonList of
     Just list -> pure list
-    Nothing -> failWith "Invalid Copilot models response"
+    Nothing -> failWith "Copilot 模型列表响应无效"
   let accountModels = mapMaybe accountModel items
       usable model = accountPolicyState model /= Just "disabled"
       -- 决策模型从不出现在选择器里；目录只列出账户能调用的那些。
@@ -262,7 +262,7 @@ data DeviceCodeResponse = DeviceCodeResponse
 startDeviceFlow :: OAuthRuntime -> Text -> AbortSignal -> IO DeviceCodeResponse
 startDeviceFlow runtime domain signal = do
   raw <- fetchJson (oauthPostForm runtime signal (deviceCodeUrl (getUrls domain)) formHeaders [("client_id", clientId), ("scope", "read:user")])
-  object <- maybe (failWith "Invalid device code response") pure (jsonValueObject raw)
+  object <- maybe (failWith "设备码响应无效") pure (jsonValueObject raw)
   -- interval 可以没有，有就必须是数字。
   let intervalValid = maybe True (isJust . jsonDouble) (jsonLookup "interval" object)
   case ( stringField "device_code" object
@@ -272,7 +272,7 @@ startDeviceFlow runtime domain signal = do
        ) of
     (Just code, Just user, Just uri, Just expires)
       | intervalValid -> do
-          trusted <- maybe (failWith "Untrusted verification_uri in device code response") pure (trustedHttpUrl uri)
+          trusted <- maybe (failWith "设备码响应中的 verification_uri 不可信") pure (trustedHttpUrl uri)
           pure
             DeviceCodeResponse
               { deviceCode = code
@@ -281,7 +281,7 @@ startDeviceFlow runtime domain signal = do
               , interval = numberField "interval" object
               , expiresIn = expires
               }
-    _ -> failWith "Invalid device code response fields"
+    _ -> failWith "设备码响应的字段无效"
 
 pollForGitHubAccessToken :: OAuthRuntime -> Text -> DeviceCodeResponse -> AbortSignal -> IO Text
 pollForGitHubAccessToken runtime domain device signal =
@@ -307,8 +307,8 @@ pollForGitHubAccessToken runtime domain device signal =
                   "slow_down" -> PollSlowDown (numberField "interval" object)
                   _ ->
                     let suffix = maybe "" (": " <>) (presentText (stringField "error_description" object))
-                     in PollFailed ("Device flow failed: " <> err <> suffix)
-            _ -> PollFailed "Invalid device token response"
+                     in PollFailed ("设备码登录失败：" <> err <> suffix)
+            _ -> PollFailed "设备令牌响应无效"
       }
 
 refreshAccessToken :: OAuthRuntime -> Text -> Maybe Text -> AbortSignal -> IO OAuthCredential
@@ -317,7 +317,7 @@ refreshAccessToken runtime refresh enterpriseDomain signal = do
   raw <-
     fetchJson . oauthGet runtime signal (copilotTokenUrl (getUrls domain)) $
       [("Accept", "application/json"), ("Authorization", "Bearer " <> refresh)] ++ copilotHeaders
-  object <- maybe (failWith "Invalid Copilot token response") pure (jsonValueObject raw)
+  object <- maybe (failWith "Copilot 令牌响应无效") pure (jsonValueObject raw)
   case (stringField "token" object, numberField "expires_at" object) of
     (Just token, Just expiresAt) ->
       pure
@@ -327,7 +327,7 @@ refreshAccessToken runtime refresh enterpriseDomain signal = do
           , oaExpires = floor (expiresAt * 1000) - 5 * 60 * 1000
           , oaExtra = objectFromList [("enterpriseUrl", A.String domainValue) | Just domainValue <- [enterpriseDomain]]
           }
-    _ -> failWith "Invalid Copilot token response fields"
+    _ -> failWith "Copilot 令牌响应的字段无效"
 
 withModelIds :: [Text] -> [Text] -> OAuthCredential -> OAuthCredential
 withModelIds available classifiers credential =
@@ -392,7 +392,7 @@ loginGitHubCopilot runtime interaction = do
   aborted <- isAborted signal
   when aborted loginCancelled
   let enterpriseDomain = normalizeDomain input
-  when (not (T.null (T.strip input)) && isNothing enterpriseDomain) (failWith "Invalid GitHub Enterprise URL/domain")
+  when (not (T.null (T.strip input)) && isNothing enterpriseDomain) (failWith "GitHub Enterprise 的网址或域名无效")
   let domain = fromMaybe "github.com" enterpriseDomain
   device <- startDeviceFlow runtime domain signal
   providerNotify

@@ -42,7 +42,7 @@ openAIDecisionsApi :: ClassifierApi'
 openAIDecisionsApi = ClassifierApi' $ \model context options ->
   runClassifier model options errorMessage $ \record -> do
     when (clfApi model /= OpenAIDecisions) $
-      failWith ("Unsupported classifier API: " <> classifierApiText (clfApi model))
+      failWith ("不支持的分类 API：" <> classifierApiText (clfApi model))
     input <- wireInput context
     let payload =
           A.object
@@ -51,7 +51,7 @@ openAIDecisionsApi = ClassifierApi' $ \model context options ->
             , ("questions", A.toJSON [wireQuestion questionId question | (questionId, question) <- ccQuestions context])
             ]
     body <- postClassifierRequest label (endpointUrl (clfBaseUrl model) "decisions") model payload options noRetryStatuses
-    object <- maybe (failWith (label <> " returned an unexpected response")) pure (jsonValueObject body)
+    object <- maybe (failWith (label <> " 返回了意外的响应")) pure (jsonValueObject body)
     -- 在解析答案之前记下用量：答案畸形或被拒绝的请求也已经计费。
     mapM_ (\usage -> record (\r -> r {crUsage = Just usage})) (parseClassifierUsage model (jsonLookup "usage" object))
     parseAnswers (jsonLookup "answers" object) context
@@ -96,7 +96,7 @@ wireInput context = do
   if
     | null images -> pure (A.String state)
     | length images > maxImages ->
-        failWith (label <> " accepts at most " <> T.pack (show maxImages) <> " images, got " <> T.pack (show (length images)))
+        failWith (label <> " 最多接受 " <> T.pack (show maxImages) <> " 张图片，实际收到 " <> T.pack (show (length images)) <> " 张")
     | otherwise ->
         pure $
           A.toJSON
@@ -114,38 +114,41 @@ wireInput context = do
 -- 选择题的各选项概率：[{ value, probability }] 的数组。
 choiceProbabilities :: Maybe JsonValue -> Text -> IO [(Text, Double)]
 choiceProbabilities value questionId = case value >>= jsonList of
-  Nothing -> failWith (label <> " returned invalid probabilities for " <> questionId)
+  Nothing -> failWith invalidProbabilities
   Just entries -> forM entries $ \entry -> case jsonValueObject entry of
     Just object | Just choice <- jsonLookup "value" object >>= jsonText ->
-      (choice,) <$> requiredNumber label (jsonLookup "probability" object) ("probability for " <> questionId <> "." <> choice)
-    _ -> failWith (label <> " returned invalid probabilities for " <> questionId)
+      (choice,) <$> requiredNumber label (jsonLookup "probability" object) ("问题「" <> questionId <> "」中选项「" <> choice <> "」的概率")
+    _ -> failWith invalidProbabilities
+  where
+    invalidProbabilities = label <> " 为问题「" <> questionId <> "」返回的选项概率无效"
 
 -- 一个答案。refusal 让整个结果失败。
 parseAnswer :: Text -> ClassifierQuestion -> JsonObject -> IO ClassifierAnswer
 parseAnswer questionId question answer = do
   let field name = jsonLookup name answer
       answerType = field "type" >>= jsonText
-  when (answerType == Just "refusal") $ failWith (label <> " refused to answer " <> questionId)
+      questionText = "问题「" <> questionId <> "」"
+  when (answerType == Just "refusal") $ failWith (label <> " 拒绝回答" <> questionText)
   case question of
     ChoiceQuestion {} -> case (answerType, field "choice" >>= jsonText) of
       (Just "choice", Just choice) ->
         ChoiceAnswer choice
           <$> choiceProbabilities (field "probabilities") questionId
-          <*> requiredNumber label (field "confidence") ("confidence for " <> questionId)
-      _ -> failWith (label <> " did not return a choice answer for " <> questionId)
+          <*> requiredNumber label (field "confidence") (questionText <> "的置信度")
+      _ -> failWith (label <> " 未返回" <> questionText <> "的选择题答案")
     ScoreQuestion {} -> do
-      when (answerType /= Just "score") $ failWith (label <> " did not return a score answer for " <> questionId)
+      when (answerType /= Just "score") $ failWith (label <> " 未返回" <> questionText <> "的评分题答案")
       ScoreAnswer
-        <$> requiredNumber label (field "score") ("score for " <> questionId)
-        <*> requiredNumber label (field "confidence") ("confidence for " <> questionId)
+        <$> requiredNumber label (field "score") (questionText <> "的分数")
+        <*> requiredNumber label (field "confidence") (questionText <> "的置信度")
     BoolQuestion {} -> do
-      when (answerType /= Just "predicate") $ failWith (label <> " did not return a predicate answer for " <> questionId)
-      BoolAnswer <$> requiredNumber label (field "probability") ("probability for " <> questionId)
+      when (answerType /= Just "predicate") $ failWith (label <> " 未返回" <> questionText <> "的是非题答案")
+      BoolAnswer <$> requiredNumber label (field "probability") (questionText <> "的概率")
 
 -- 答案按名字对应问题，与顺序无关。同名的答案取最后一个。
 parseAnswers :: Maybe JsonValue -> ClassifierContext -> IO [(Text, ClassifierAnswer)]
 parseAnswers value context = case value >>= jsonList of
-  Nothing -> failWith (label <> " returned an unexpected response")
+  Nothing -> failWith (label <> " 返回了意外的响应")
   Just answers -> do
     let byName = Map.fromList (mapMaybe named answers)
         named entry = do
@@ -153,7 +156,7 @@ parseAnswers value context = case value >>= jsonList of
           name <- jsonLookup "name" object >>= jsonText
           pure (name, object)
     forM (ccQuestions context) $ \(questionId, question) -> case Map.lookup questionId byName of
-      Nothing -> failWith (label <> " did not return an answer for " <> questionId)
+      Nothing -> failWith (label <> " 未返回问题「" <> questionId <> "」的答案")
       Just answer -> (questionId,) <$> parseAnswer questionId question answer
 
 -- 504 换成说明，而不是网关的 HTML 页面。
@@ -161,5 +164,5 @@ errorMessage :: SomeException -> Text
 errorMessage e = case fromException e of
   Just statusError
     | httpErrorStatus statusError == 504 ->
-        label <> " error (504): the request timed out at the gateway. Very large inputs (above roughly 600K tokens) currently exceed its time limit."
-  _ -> formatOperationError (Just (label <> " error")) e
+        label <> " API 错误 (504): 请求在网关超时。输入过大时（约 60 万词元以上），目前会超过网关的时限。"
+  _ -> formatOperationError (Just (label <> " API 错误")) e

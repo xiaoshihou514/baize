@@ -58,7 +58,7 @@ resolveDeploymentName modelId explicit env = case nonEmpty explicit of
 normalizeAzureBaseUrl :: Text -> IO Text
 normalizeAzureBaseUrl baseUrl = do
   let trimmed = T.dropWhileEnd (== '/') (T.strip baseUrl)
-  uri <- maybe (failWith ("Invalid Azure OpenAI base URL: " <> baseUrl)) pure (parseURI (T.unpack trimmed))
+  uri <- maybe (failWith ("Azure OpenAI 的服务地址无效：" <> baseUrl)) pure (parseURI (T.unpack trimmed))
   let host = maybe "" (T.toLower . T.pack . uriRegName) (uriAuthority uri)
       isAzureHost = any (`T.isSuffixOf` host) [".openai.azure.com", ".cognitiveservices.azure.com", ".ai.azure.com"]
       normalizedPath = T.dropWhileEnd (== '/') (T.pack (uriPath uri))
@@ -88,7 +88,7 @@ resolveAzureBaseUrl modelBaseUrl explicitBaseUrl explicitResourceName env = do
     Just value -> normalizeAzureBaseUrl value
     Nothing ->
       failWith
-        "Azure OpenAI base URL is required. Set AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME, or pass azureBaseUrl, azureResourceName, or model.baseUrl."
+        "必须设置 Azure OpenAI 的服务地址。请设置 AZURE_OPENAI_BASE_URL 或 AZURE_OPENAI_RESOURCE_NAME，或传入 azureBaseUrl、azureResourceName 或 model.baseUrl。"
 
 -- | 解析出的端点。
 data AzureConfig = AzureConfig

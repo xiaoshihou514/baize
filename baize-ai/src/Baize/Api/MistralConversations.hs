@@ -92,7 +92,7 @@ streamMistral model context options = do
       if
         | aborted -> throwIO (Aborted Nothing)
         | otherwise -> case outcome of
-            Nothing -> failWith "Mistral stream ended without a finish reason"
+            Nothing -> failWith "Mistral 流结束时未收到停止原因"
             Just (ProviderStopped message) -> failWith message
             Just (StoppedWith reason) -> succeed started reason
 
@@ -107,7 +107,7 @@ withHeaderTimeout callerSignal requestController timeoutMs action =
         timedOut <- isAborted timeoutSig
         callerAborted <- isAborted callerSignal
         if timedOut && not callerAborted
-          then failWith ("Mistral response headers timed out after " <> T.pack (show timeoutMs) <> "ms")
+          then failWith ("Mistral 响应头在等待 " <> T.pack (show timeoutMs) <> " 毫秒后超时")
           else throwIO e
 
 -- | 聊天端点：基础网址的路径去掉末尾斜杠后接 v1/chat/completions。与 URL 的相对解析一样，
@@ -135,17 +135,17 @@ promptCacheSession options = case streamSessionId options of
   Just sessionId | streamCacheRetention options /= Just CacheNone && not (T.null sessionId) -> Just sessionId
   _ -> Nothing
 
--- | HTTP 错误的消息："Mistral API error (<状态>): <截断的响应体>"；响应体为空时用状态短语，
--- 没有状态短语时用 "Request failed with status <状态>"。
+-- | HTTP 错误的消息："Mistral API 错误 (<状态>): <截断的响应体>"；响应体为空时用状态短语，
+-- 没有状态短语时用 "请求失败，HTTP 状态码为 <状态>"。
 formatMistralHttpError :: HttpStatusError -> Text
-formatMistralHttpError statusError = "Mistral API error (" <> status <> "): " <> detail
+formatMistralHttpError statusError = "Mistral API 错误 (" <> status <> "): " <> detail
   where
     status = T.pack (show (httpErrorStatus statusError))
     body = T.strip (httpErrorBody statusError)
     detail
       | not (T.null body) = truncateErrorText body maxMistralErrorBodyChars
       | not (T.null (httpErrorStatusText statusError)) = httpErrorStatusText statusError
-      | otherwise = "Request failed with status " <> status
+      | otherwise = "请求失败，HTTP 状态码为 " <> status
 
 -- | 统一接口：工具选择原样传递；带思考等级映射的模型用 reasoning_effort，其他推理模型用 prompt_mode。
 streamMistralSimple :: Model 'MistralConversations -> TranscriptContext -> SimpleStreamOptions -> IO (EventStream 'Pending)

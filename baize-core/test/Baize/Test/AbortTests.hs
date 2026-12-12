@@ -99,8 +99,8 @@ signalTests =
     , testCase "neverAborts 永不触发" $ do
         isAborted neverAborts >>= (@?= False)
         throwIfAborted neverAborts
-    , testCase "默认原因的说明与上游一致" $
-        displayException (Aborted Nothing) @?= "The operation was aborted"
+    , testCase "默认取消说明使用中文" $
+        displayException (Aborted Nothing) @?= "操作已取消"
     ]
 
 -- 在另一个线程里运行动作。
@@ -142,7 +142,7 @@ combinatorTests =
         case fromException e of
           Just (TimedOut milliseconds) -> milliseconds @?= 30
           Nothing -> assertFailure ("原因不是 TimedOut：" <> show e)
-        displayException (TimedOut 30) @?= "Timed out after 30 ms"
+        displayException (TimedOut 30) @?= "操作在等待 30 毫秒后超时"
     , testCase "负的超时立刻触发" $ do
         signal <- timeoutSignal (-5)
         e <- expectThrow (waitAborted signal)

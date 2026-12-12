@@ -78,7 +78,7 @@ chatGPTUsageUrl = "https://chatgpt.com/settings/usage"
 
 chatGPTWorkspaceLimitHint :: Text
 chatGPTWorkspaceLimitHint =
-  "You've reached your ChatGPT workspace's usage limit. Ask your workspace admin to increase it at admin.openai.com → Workspace → Usage limits."
+  "已达到 ChatGPT 工作区的用量上限。请工作区管理员在 admin.openai.com 的 Workspace（工作区）→ Usage limits（用量上限）中提高上限。"
 
 -- configuration_update 条目承载思考等级时，固定的 reasoning.effort。
 configurationUpdateRequestEffort :: Text
@@ -223,7 +223,7 @@ streamOpenAIResponses model context options =
         configurationUpdateEffort = getConfigurationUpdateEffort model options compat
         normalized = resolveTranscript (cSupportsMidConvoSystemMessages compat) context
         messages = transcriptMessages normalized
-        errorPrefix = (if modelProviderOf model == "openai" then "OpenAI" else modelProviderOf model) <> " API error"
+        errorPrefix = (if modelProviderOf model == "openai" then "OpenAI" else modelProviderOf model) <> " API 错误"
     forM_ configurationUpdateEffort $ \effort -> adjustSinkMessage sink (\m -> m {amProviderThinkingLevel = Just effort})
     rethrowWithMessage (withUsageLimitHint . formatSdkError (Just errorPrefix)) $ do
       apiKey <- getClientApiKey
@@ -268,9 +268,9 @@ streamOpenAIResponses model context options =
       when aborted $ throwIO (Aborted Nothing)
       message <- responsesOutputMessage output
       case amStopReason message of
-        StopPending -> failWith "OpenAI Responses stream ended without a stop reason"
-        StopError -> failWith (fromMaybe "An unknown error occurred" (amErrorMessage message))
-        StopAborted -> failWith (fromMaybe "An unknown error occurred" (amErrorMessage message))
+        StopPending -> failWith "OpenAI Responses 流结束时未收到停止原因"
+        StopError -> failWith (fromMaybe "发生未知错误" (amErrorMessage message))
+        StopAborted -> failWith (fromMaybe "发生未知错误" (amErrorMessage message))
         StopStop -> succeed started DoneStop
         StopLength -> succeed started DoneLength
         StopToolUse -> succeed started DoneToolUse
@@ -282,10 +282,10 @@ streamOpenAIResponses model context options =
       Just key | not (T.null key) -> pure key
       _
         | hasHeader [prHeaders base] "authorization" || hasHeader [prHeaders base] "cf-aig-authorization" -> pure "unused"
-        | otherwise -> failWith ("No API key for provider: " <> modelProviderOf model)
+        | otherwise -> failWith ("未设置 API 密钥，提供商：" <> modelProviderOf model)
     -- 以 ChatGPT 登录时与其他应用共享订阅的用量上限；Business 计划的工作区管理员还设了每人的上限。
     withUsageLimitHint message
-      | "subscription_sharing_usage_limit_exceeded" `T.isInfixOf` message = message <> "\nCheck your ChatGPT usage: " <> chatGPTUsageUrl
+      | "subscription_sharing_usage_limit_exceeded" `T.isInfixOf` message = message <> "\n查看 ChatGPT 用量：" <> chatGPTUsageUrl
       | "subscription_sharing_workplace_individual_usage_limit_exceeded" `T.isInfixOf` message = message <> "\n" <> chatGPTWorkspaceLimitHint
       | otherwise = message
 

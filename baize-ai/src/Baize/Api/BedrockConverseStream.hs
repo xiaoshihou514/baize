@@ -95,7 +95,7 @@ data BedrockServiceError = BedrockServiceError
   deriving (Show)
 
 instance Exception BedrockServiceError where
-  displayException e = T.unpack (errorPrefix (bseName e) <> ": " <> bseMessage e)
+  displayException e = T.unpack (errorPrefix (bseName e) <> bseMessage e)
 
 -- | 事件流里没有对应模型的错误（:message-type 为 error，或未知的异常类型）。名字是它的错误码。
 data BedrockStreamError = BedrockStreamError
@@ -114,16 +114,16 @@ newtype BedrockFailure = BedrockFailure Text
 instance Exception BedrockFailure where
   displayException (BedrockFailure message) = T.unpack message
 
--- 服务异常名字的可读前缀。下游的重试判定匹配 server.?error、service.?unavailable 与
--- "throttling error:"，所以保留这些措辞而不是原始的异常名。
+-- 已知服务异常代码的可读前缀；下游的重试和溢出判定也识别这些前缀。
 errorPrefix :: Text -> Text
 errorPrefix = \case
-  "InternalServerException" -> "Internal server error"
-  "ModelStreamErrorException" -> "Model stream error"
-  "ValidationException" -> "Validation error"
-  "ThrottlingException" -> "Throttling error"
-  "ServiceUnavailableException" -> "Service unavailable"
-  other -> other
+  "InternalServerException" -> "服务器内部错误："
+  "ModelStreamErrorException" -> "模型响应流出错："
+  "ValidationException" -> "校验错误："
+  "ThrottlingException" -> "限流错误："
+  "ServiceUnavailableException" -> "服务暂不可用："
+  "Unknown" -> "未知的服务错误（Unknown）："
+  other -> other <> ": "
 
 -- 有些模型拒绝账户配置的数据保留模式，指给用户说明如何配置的文档。
 dataRetentionDocsUrl :: Text
@@ -136,9 +136,9 @@ formatBedrockError e = prefixed <> hint
     (prefix, core) = case fromException e of
       Just service -> (Just (errorPrefix (bseName service)), bseMessage service)
       Nothing -> (Nothing, errorMessageOf e)
-    prefixed = maybe core (\label -> label <> ": " <> core) prefix
+    prefixed = maybe core (<> core) prefix
     hint
-      | "data retention mode" `T.isInfixOf` T.toLower core = " See " <> dataRetentionDocsUrl <> " for supported data retention modes."
+      | "data retention mode" `T.isInfixOf` T.toLower core = " 支持的数据保留模式见 " <> dataRetentionDocsUrl
       | otherwise = ""
 
 -- 诊断里来自响应头的值超过这个长度就丢弃：截断的请求 id 不是请求 id。
@@ -151,7 +151,7 @@ normalizeDiagnosticValue value = case T.strip <$> value of
   _ -> Nothing
 
 -- 失败的结构化元数据：状态、错误码（AWS 的错误码都以 Exception 结尾）与请求 id。
--- 未知的字段省略而不是猜测；errorMessage 保持不变，因为重试判定匹配它。
+-- 未知的字段省略而不是猜测；响应中的错误码与消息原文仍分别保留在诊断和展示文本中。
 failureDiagnosticDetails :: SomeException -> Maybe Text -> [(Text, JsonValue)]
 failureDiagnosticDetails e fallbackRequestId =
   maybe [] (\value -> [("status", A.toJSON value)]) status
@@ -189,7 +189,7 @@ serviceErrorFromHttp statusError =
     message = case bodyField "message" <|> bodyField "Message" of
       Just text -> text
       Nothing
-        | T.null body -> "UnknownError"
+        | T.null body -> "未知错误"
         | otherwise -> T.pack (show (httpErrorStatus statusError)) <> ": " <> truncateErrorText body maxProviderErrorBodyChars
     requestId = lookup "x-amzn-requestid" headers <|> lookup "x-amzn-request-id" headers <|> lookup "x-amz-request-id" headers
 
@@ -328,14 +328,14 @@ streamBedrockWith ambient model context options =
       let context' = EventContext {ecModel = model, ecOptions = options, ecSink = sink, ecState = state}
       forEachEventMessage (responseReadChunk response) (handleMessage context') `finally` responseClose response
       aborted <- isAborted (adapterSignal adapter)
-      when aborted (failWith "Request was aborted")
+      when aborted (failWith "请求已取消")
       message <- sinkMessage sink
       doneReason <- case amStopReason message of
-        StopPending -> failWith "Bedrock stream ended without a stop reason"
+        StopPending -> failWith "Bedrock 流结束时未收到停止原因"
         StopStop -> pure DoneStop
         StopLength -> pure DoneLength
         StopToolUse -> pure DoneToolUse
-        _ -> failWith (fromMaybe "An unknown error occurred" (amErrorMessage message))
+        _ -> failWith (fromMaybe "发生未知错误" (amErrorMessage message))
       -- 流可能在没有停止每个块的情况下结束，这里也收尾。
       flushOpenBlocks sink state
       response' <- ensureStarted context'
@@ -349,7 +349,7 @@ streamBedrockWith ambient model context options =
           body = BL.toStrict (A.encode (A.Object (KeyMap.delete "modelId" payloadObject)))
           endpoint = fromMaybe (runtimeEndpoint region) (ccEndpoint config)
           url = appendPath endpoint ("model/" <> uriEncode requestModelId <> "/converse-stream")
-      (host, path) <- maybe (failWith ("Invalid Bedrock endpoint: " <> endpoint)) pure (hostAndPath url)
+      (host, path) <- maybe (failWith ("Bedrock 端点无效：" <> endpoint)) pure (hostAndPath url)
       let defaults = [("host", host), ("content-type", "application/json"), ("user-agent", bedrockUserAgent (prIdentity base))]
           custom = (\(ProviderHeaders entries) -> ProviderHeaders [entry | entry@(name, _) <- entries, not (isReservedHeader name)]) <$> prHeaders base
           headers = fromMaybe [] (providerHeadersToRecord [Just (ProviderHeaders [(name, Just value) | (name, value) <- defaults]), custom])
@@ -475,7 +475,7 @@ handleMessage context message = case headerText ":message-type" message of
         throwIO
           BedrockServiceError
             { bseName = capitalize exceptionType
-            , bseMessage = fromMaybe "UnknownError" (jsonLookup "message" payload >>= jsonText)
+            , bseMessage = fromMaybe "未知错误" (jsonLookup "message" payload >>= jsonText)
             , bseStatus = Nothing
             , bseRequestId = Nothing
             }
@@ -484,14 +484,14 @@ handleMessage context message = case headerText ":message-type" message of
     throwIO
       ( BedrockStreamError
           (fromMaybe "" (headerText ":error-code" message))
-          (fromMaybe "UnknownError" (headerText ":error-message" message))
+          (fromMaybe "未知错误" (headerText ":error-message" message))
       )
   _ -> pure True
   where
     parsePayload = case A.eitherDecodeStrict (messagePayload message) of
       Right (A.Object object) -> pure (KeyMap.delete "p" object)
-      Right _ -> failWith "Invalid Bedrock event payload: expected an object"
-      Left err -> failWith ("Invalid Bedrock event payload: " <> T.pack err)
+      Right _ -> failWith "Bedrock 事件数据无效：应为对象"
+      Left err -> failWith ("Bedrock 事件数据无效：" <> T.pack err)
     -- 上游把 SDK 的流条目（{ <事件类型>: 内容 }）交给观察者；这里给出同样形状的 JSON。
     observe name value =
       observeProviderEvent (ecOptions context) (toAnyModel (ecModel context)) (A.object [(Key.fromText name, value)])
@@ -509,7 +509,7 @@ handleEvent :: EventContext -> Text -> JsonObject -> IO ()
 handleEvent context eventType payload = case eventType of
   "messageStart" -> do
     when ((jsonLookup "role" payload >>= jsonText) /= Just "assistant") $
-      failWith "Unexpected assistant message start but got user message start instead"
+      failWith "原本应收到助手消息的开始事件，却收到了用户消息的开始事件"
     _ <- ensureStarted context
     pure ()
   "contentBlockStart" -> case objectAt ["start", "toolUse"] payload of
@@ -672,7 +672,7 @@ mapStopReason = \case
   Just "max_tokens" -> (StopLength, Nothing)
   Just "model_context_window_exceeded" -> (StopLength, Nothing)
   Just "tool_use" -> (StopToolUse, Nothing)
-  Just reason | not (T.null reason) -> (StopError, Just ("Provider stopped with: " <> reason))
+  Just reason | not (T.null reason) -> (StopError, Just ("提供商停止，原因：" <> reason))
   _ -> (StopError, Nothing)
 
 -- | 统一接口：推理等级换算成 Bedrock 的思考设置。按预算思考的 Claude 模型把思考放进输出上限。
@@ -708,4 +708,3 @@ streamBedrockSimple model context options = streamBedrock model context (fmap (c
       TLLow -> budgets {budgetLow = Just budget}
       TLMedium -> budgets {budgetMedium = Just budget}
       _ -> budgets {budgetHigh = Just budget}
-

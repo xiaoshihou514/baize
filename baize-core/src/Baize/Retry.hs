@@ -49,6 +49,8 @@ nonRetryableProviderLimitErrorPattern =
       "reached (?:your monthly|today's) .*?(?:allowance|limit)"
     , "Monthly Google AI Ultra allowance reached"
     , "is not available on the Google AI Ultra plan"
+    , "已达到 Google AI Ultra 月度用量上限"
+    , "不在 Google AI Ultra 方案内"
     ]
 {-# NOINLINE nonRetryableProviderLimitErrorPattern #-}
 
@@ -160,6 +162,21 @@ retryableProviderErrorPattern =
     , -- 以 ChatGPT 登录：用量或用户数据暂不可用，可能在流中途到达。
       "subscription_sharing_usage_unavailable"
     , "subscription_sharing_user_unavailable"
+    , -- 白泽自己的中文说明；上游和旧版的英文原文继续按上面的规则识别。
+      "^限流错误："
+    , "^服务暂不可用："
+    , "^服务器内部错误："
+    , "连接错误："
+    , "(?:操作|请求|响应头)(?:在等待 [0-9]+ 毫秒后)?超时"
+    , "WebSocket (?:空闲|连接在等待) [0-9]+ 毫秒后超时"
+    , "WebSocket (?:连接已关闭|连接提前关闭|错误)"
+    , "流(?:结束时未收到|在收到 .+ 前结束)"
+    , "提供商返回了表示错误的停止原因"
+    , "提供商的 finish_reason：error"
+    , "提供商停止，原因：(error|malformed_response)"
+    , "返回了空响应"
+    , "未完成响应就停止"
+    , "重试延迟上限"
     ]
 {-# NOINLINE retryableProviderErrorPattern #-}
 
@@ -241,7 +258,7 @@ retryAssistantCall produce policy signal callbacks = loop 0 Nothing
               let attempt' = attempt + 1
                   errorMessage = case amErrorMessage response of
                     Just e | not (T.null e) -> e
-                    _ -> "Unknown error"
+                    _ -> "未知错误"
                   delay = maybe 0 (`retryDelayMs` attempt') policy
               onRetryScheduled callbacks attempt' maxAttempts delay errorMessage
               slept <- try @SomeException (sleepAbort abortSignal delay)

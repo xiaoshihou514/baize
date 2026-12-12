@@ -20,6 +20,7 @@ module Baize.AI
   , module Baize.Overflow
   , module Baize.Provider
   , module Baize.Providers.All
+  , module Baize.Providers.OpenAICompatible
   , module Baize.Retry
   , module Baize.SessionResources
   , module Baize.StreamingJson
@@ -48,6 +49,7 @@ import Baize.Options
 import Baize.Overflow
 import Baize.Provider
 import Baize.Providers.All
+import Baize.Providers.OpenAICompatible
 import Baize.Retry
 import Baize.SessionResources
 import Baize.StreamingJson

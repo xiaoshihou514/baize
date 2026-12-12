@@ -336,14 +336,14 @@ visit env base node st = case nodeValue node of
         st2 <- foldM addRegex st1 (patternSources env node)
         kids <- compiledChildren env b node
         foldM (\s (n, nb) -> visit env nb n s) st2 kids
-  other -> Left ("A schema must be an object or a boolean, got " <> jsonStringify other)
+  other -> Left ("模式必须是对象或布尔值，实际为 " <> jsonStringify other)
 
 addRegex :: Visit -> Text -> Either Text Visit
 addRegex st source
   | Map.member source (visitRegexes st) = Right st
   | otherwise = case compileJsRegex source of
       Right r -> Right st {visitRegexes = Map.insert source r (visitRegexes st)}
-      Left message -> Left ("Invalid regular expression: /" <> source <> "/: " <> message)
+      Left message -> Left ("正则表达式 /" <> source <> "/ 无效：" <> message)
 
 patternSources :: Env -> Node -> [Text]
 patternSources env node
@@ -428,23 +428,24 @@ findRef env ref base = do
   let uri = resolveUri ref base
       doc = documentOf uri
       rawFragment = if T.length uri > T.length doc then T.drop (T.length doc + 1) uri else ""
-  fragment <- maybe (Left ("Unresolved $ref " <> ref <> " (malformed fragment)")) Right (percentDecode rawFragment)
-  rootLoc <- maybe (Left ("Unresolved $ref " <> ref <> " (no schema registered for " <> doc <> ")")) Right (Map.lookup doc (envResources env))
-  root <- maybe (Left ("Unresolved $ref " <> ref)) Right (nodeAt env rootLoc)
+  fragment <- maybe (Left (unresolved <> "（片段格式无效）")) Right (percentDecode rawFragment)
+  rootLoc <- maybe (Left (unresolved <> "（未为 " <> doc <> " 注册模式）")) Right (Map.lookup doc (envResources env))
+  root <- maybe (Left unresolved) Right (nodeAt env rootLoc)
   if
     | T.null fragment -> Right (Resolved root doc)
     | "/" `T.isPrefixOf` fragment -> pointer root doc fragment
     | otherwise -> case Map.lookup (doc <> "#" <> fragment) (envAnchors env) of
-        Nothing -> Left ("Unresolved $ref " <> ref <> " (no anchor " <> fragment <> " in " <> doc <> ")")
+        Nothing -> Left (unresolved <> "（" <> doc <> " 中没有锚点 " <> fragment <> "）")
         Just loc -> case nodeAt env loc of
           Just n -> Right (Resolved n (fromMaybe doc (Map.lookup loc (envBaseOf env))))
-          Nothing -> Left ("Unresolved $ref " <> ref)
+          Nothing -> Left unresolved
   where
+    unresolved = "无法解析 $ref " <> ref
     pointer root doc fragment = go root doc (drop 1 (T.splitOn "/" fragment))
       where
         go n b [] = Right (Resolved n b)
         go n b (raw : rest) = case step n (T.replace "~0" "~" (T.replace "~1" "/" raw)) of
-          Nothing -> Left ("Unresolved $ref #" <> fragment <> " in " <> doc)
+          Nothing -> Left ("无法解析 $ref #" <> fragment <> "（位于 " <> doc <> "）")
           Just n' -> go n' (fromMaybe b (Map.lookup (nodeLoc n') (envBaseOf env))) rest
 
 -- 一个位置上的节点。
@@ -753,7 +754,7 @@ validationErrors validator@(Validator env root) v
   | checkValue validator v = []
   | otherwise =
       let (errs, _) = runState (walk env defaultBase root v "") Map.empty
-       in if null errs then [ValidationError "" "schema" "invalid"] else errs
+       in if null errs then [ValidationError "" "schema" "不符合模式"] else errs
 
 -- | 有效时是值本身，否则是它的错误。不做类型转换。
 validateValue :: Validator -> Value -> Either [ValidationError] Value
@@ -768,7 +769,7 @@ type ExplainMemo = Map (Loc, Text) [ValidationError]
 walk :: Env -> Text -> Node -> Value -> Text -> State ExplainMemo [ValidationError]
 walk env base node v path = case nodeValue node of
   Bool True -> pure []
-  Bool False -> pure [ValidationError path "false" "no value is allowed here"]
+  Bool False -> pure [ValidationError path "false" "此处不允许任何值"]
   s@(Object _)
     | passes env b node v -> pure []
     | envDraft env == Draft7, Just r <- textField "$ref" s -> walkRef env b r v path
@@ -785,7 +786,7 @@ walk env base node v path = case nodeValue node of
         anyOfErrs <- maybe (pure []) (\ns -> walkUnion env b ns v path False) (arrayNodes node "anyOf")
         oneOfErrs <- maybe (pure []) (\ns -> walkUnion env b ns v path True) (arrayNodes node "oneOf")
         let notErrs = case childNode node "not" of
-              Just n | passes env b n v -> [ValidationError path "not" "must not match the schema in not"]
+              Just n | passes env b n v -> [ValidationError path "not" "不得符合 not 指定的模式"]
               _ -> []
         ifErrs <- case childNode node "if" of
           Just cond ->
@@ -800,7 +801,7 @@ walk env base node v path = case nodeValue node of
                 else pure []
         unevaluatedErrs <- unevaluated
         let dynamic =
-              [ ValidationError path "$dynamicRef" "does not match the dynamically referenced schema"
+              [ ValidationError path "$dynamicRef" "不符合动态引用的模式"
               | null soFar && null unevaluatedErrs && envDraft env /= Draft7 && has "$dynamicRef" s
               ]
         pure (soFar ++ unevaluatedErrs ++ dynamic)
@@ -808,10 +809,10 @@ walk env base node v path = case nodeValue node of
   where
     b = baseFor env node base
     enumErrors s = case arrayField "enum" s of
-      Just values | v `notElem` values -> [ValidationError path "enum" ("expected one of " <> listValues values)]
+      Just values | v `notElem` values -> [ValidationError path "enum" ("应为以下值之一：" <> listValues values)]
       _ -> []
     constErrors s = case field "const" s of
-      Just c | c /= v -> [ValidationError path "const" ("expected " <> jsonStringify c)]
+      Just c | c /= v -> [ValidationError path "const" ("应为 " <> jsonStringify c)]
       _ -> []
     typeFailure s value = case field "type" s of
       Nothing -> Nothing
@@ -822,18 +823,25 @@ walk env base node v path = case nodeValue node of
             matches = any (\case String name -> typeMatches name value; _ -> False) types
          in if matches
               then Nothing
-              else Just (ValidationError path "type" ("expected " <> T.intercalate " or " (map joinElement types) <> ", got " <> typeName value))
+              else Just (ValidationError path "type" (expectedType types <> "，实际为" <> typeLabel (typeName value)))
+    expectedType [] = "未声明有效的类型"
+    expectedType types = "应为" <> T.intercalate "或" (map declaredTypeLabel types)
 
--- Array.prototype.join 对一项的写法：null 写成空串。
-joinElement :: Value -> Text
-joinElement value = case value of
-  String t -> t
-  Number n -> jsNumberText n
-  Bool True -> "true"
-  Bool False -> "false"
-  Null -> ""
-  Array a -> T.intercalate "," (map joinElement (V.toList a))
-  Object _ -> "[object Object]"
+-- 类型名只在展示时使用中文，模式中的取值和校验关键字不变。
+declaredTypeLabel :: Value -> Text
+declaredTypeLabel (String name) = typeLabel name
+declaredTypeLabel other = "未知类型（" <> jsonStringify other <> "）"
+
+typeLabel :: Text -> Text
+typeLabel = \case
+  "null" -> "空值"
+  "array" -> "数组"
+  "integer" -> "整数"
+  "number" -> "数值"
+  "string" -> "字符串"
+  "boolean" -> "布尔值"
+  "object" -> "对象"
+  name -> "未知类型“" <> name <> "”"
 
 typeName :: Value -> Text
 typeName value = case value of
@@ -850,13 +858,13 @@ listValues values
   | length values <= 20 = jsonStringify (Array (V.fromList values))
   | otherwise =
       let listed = jsonStringify (Array (V.fromList (take 20 values)))
-       in T.dropEnd 1 listed <> ", ... and " <> T.pack (show (length values - 20)) <> " more]"
+       in T.dropEnd 1 listed <> ", ...]（另有 " <> T.pack (show (length values - 20)) <> " 个值）"
 
 walkRef :: Env -> Text -> Text -> Value -> Text -> State ExplainMemo [ValidationError]
 walkRef env base ref v path
-  | isUnresolved env ref base = pure [ValidationError path "$ref" ("unresolved reference " <> ref)]
+  | isUnresolved env ref base = pure [ValidationError path "$ref" ("无法解析引用 " <> ref)]
   | otherwise = case resolveRef env ref base of
-      Left _ -> pure [ValidationError path "$ref" ("unresolved reference " <> ref)]
+      Left _ -> pure [ValidationError path "$ref" ("无法解析引用 " <> ref)]
       Right (Resolved target tb)
         | not (isObjectValue (nodeValue target)) || not (isContainer v) -> walk env tb target v path
         | otherwise -> do
@@ -878,14 +886,14 @@ stringErrors :: Env -> Value -> Value -> Text -> [ValidationError]
 stringErrors env s v path = case v of
   String t ->
     let n = fromIntegral (T.length t) :: Scientific
-     in [ValidationError path "minLength" ("expected at least " <> jsNumberText m <> " characters") | Just m <- [numberField "minLength" s], n < m]
-          ++ [ValidationError path "maxLength" ("expected at most " <> jsNumberText m <> " characters") | Just m <- [numberField "maxLength" s], n > m]
-          ++ [ ValidationError path "pattern" ("expected to match " <> p)
+     in [ValidationError path "minLength" ("应至少有 " <> jsNumberText m <> " 个字符") | Just m <- [numberField "minLength" s], n < m]
+          ++ [ValidationError path "maxLength" ("应至多有 " <> jsNumberText m <> " 个字符") | Just m <- [numberField "maxLength" s], n > m]
+          ++ [ ValidationError path "pattern" ("应匹配正则表达式 " <> p)
              | Just p <- [textField "pattern" s]
              , Just r <- [regexFor env p]
              , not (regexTest r t)
              ]
-          ++ [ ValidationError path "format" ("expected format " <> name)
+          ++ [ ValidationError path "format" ("应符合 " <> name <> " 格式")
              | Just check <- [formatCheck env s]
              , Just name <- [textField "format" s]
              , not (check t)
@@ -895,11 +903,11 @@ stringErrors env s v path = case v of
 numberErrors :: Value -> Value -> Text -> [ValidationError]
 numberErrors s v path = case v of
   Number n ->
-    [ValidationError path "minimum" ("expected >= " <> jsNumberText m) | Just m <- [numberField "minimum" s], n < m]
-      ++ [ValidationError path "maximum" ("expected <= " <> jsNumberText m) | Just m <- [numberField "maximum" s], n > m]
-      ++ [ValidationError path "exclusiveMinimum" ("expected > " <> jsNumberText m) | Just m <- [numberField "exclusiveMinimum" s], n <= m]
-      ++ [ValidationError path "exclusiveMaximum" ("expected < " <> jsNumberText m) | Just m <- [numberField "exclusiveMaximum" s], n >= m]
-      ++ [ValidationError path "multipleOf" ("expected a multiple of " <> jsNumberText m) | Just m <- [numberField "multipleOf" s], not (isMultiple n m)]
+    [ValidationError path "minimum" ("应大于或等于 " <> jsNumberText m) | Just m <- [numberField "minimum" s], n < m]
+      ++ [ValidationError path "maximum" ("应小于或等于 " <> jsNumberText m) | Just m <- [numberField "maximum" s], n > m]
+      ++ [ValidationError path "exclusiveMinimum" ("应大于 " <> jsNumberText m) | Just m <- [numberField "exclusiveMinimum" s], n <= m]
+      ++ [ValidationError path "exclusiveMaximum" ("应小于 " <> jsNumberText m) | Just m <- [numberField "exclusiveMaximum" s], n >= m]
+      ++ [ValidationError path "multipleOf" ("应为 " <> jsNumberText m <> " 的倍数") | Just m <- [numberField "multipleOf" s], not (isMultiple n m)]
   _ -> []
 
 walkObject :: Env -> Text -> Node -> KeyMap.KeyMap Value -> Text -> State ExplainMemo [ValidationError]
@@ -909,7 +917,7 @@ walkObject env b node o path = do
       value k = KeyMap.lookup (Key.fromText k) o
       properties = memberNodes node "properties"
       declared = Set.fromList (map fst properties)
-      requiredErrs = [ValidationError (pointerAppend path k) "required" "missing" | k <- requiredKeys s, not (present k)]
+      requiredErrs = [ValidationError (pointerAppend path k) "required" "缺少必填字段" | k <- requiredKeys s, not (present k)]
   propertyErrs <- concat <$> forM properties \(k, n) -> maybe (pure []) (\x -> walk env b n x (pointerAppend path k)) (value k)
   memberErrs <- concat <$> forM (KeyMap.toList o) \(key, x) -> do
     let k = Key.toText key
@@ -920,17 +928,17 @@ walkObject env b node o path = do
     additionalErrs <- case childNode node "additionalProperties" of
       Just n
         | not matched -> case nodeValue n of
-            Bool False -> pure [ValidationError at "additionalProperties" "unknown field"]
+            Bool False -> pure [ValidationError at "additionalProperties" "不允许此字段"]
             _ -> walk env b n x at
       _ -> pure []
     let nameErrs = case childNode node "propertyNames" of
-          Just n | not (passes env b n (String k)) -> [ValidationError at "propertyNames" "invalid property name"]
+          Just n | not (passes env b n (String k)) -> [ValidationError at "propertyNames" "字段名无效"]
           _ -> []
     pure (patternErrs ++ additionalErrs ++ nameErrs)
   let count = fromIntegral (KeyMap.size o) :: Scientific
       countErrs =
-        [ValidationError path "minProperties" ("expected at least " <> jsNumberText m <> " properties") | Just m <- [numberField "minProperties" s], count < m]
-          ++ [ValidationError path "maxProperties" ("expected at most " <> jsNumberText m <> " properties") | Just m <- [numberField "maxProperties" s], count > m]
+        [ValidationError path "minProperties" ("应至少有 " <> jsNumberText m <> " 个字段") | Just m <- [numberField "minProperties" s], count < m]
+          ++ [ValidationError path "maxProperties" ("应至多有 " <> jsNumberText m <> " 个字段") | Just m <- [numberField "maxProperties" s], count > m]
       -- dependentRequired 与 dependencies 合并，同名时以 dependencies 为准。
       dependencies =
         Map.toList
@@ -944,7 +952,7 @@ walkObject env b node o path = do
       else case nodeValue n of
         Array list ->
           pure
-            [ ValidationError (pointerAppend path r) "dependentRequired" ("required when " <> k <> " is present")
+            [ ValidationError (pointerAppend path r) "dependentRequired" ("存在字段「" <> k <> "」时必填")
             | String r <- V.toList list
             , not (present r)
             ]
@@ -966,9 +974,9 @@ walkArray env b node items path = do
       n : _ -> walk env b n x (path <> "/" <> T.pack (show i))
       [] -> maybe (pure []) (\n -> walk env b n x (path <> "/" <> T.pack (show i))) rest
   let lengthErrs =
-        [ValidationError path "minItems" ("expected at least " <> jsNumberText m <> " items") | Just m <- [numberField "minItems" s], len < m]
-          ++ [ValidationError path "maxItems" ("expected at most " <> jsNumberText m <> " items") | Just m <- [numberField "maxItems" s], len > m]
-      uniqueErrs = [ValidationError path "uniqueItems" "expected unique items" | field "uniqueItems" s == Just (Bool True), not (unique items)]
+        [ValidationError path "minItems" ("应至少有 " <> jsNumberText m <> " 项") | Just m <- [numberField "minItems" s], len < m]
+          ++ [ValidationError path "maxItems" ("应至多有 " <> jsNumberText m <> " 项") | Just m <- [numberField "maxItems" s], len > m]
+      uniqueErrs = [ValidationError path "uniqueItems" "各项不得重复" | field "uniqueItems" s == Just (Bool True), not (unique items)]
       (minContains, maxContains) = containsBounds env s
       containsErrs = case childNode node "contains" of
         Just n ->
@@ -981,20 +989,18 @@ walkArray env b node items path = do
 
 containsMessage :: Scientific -> Maybe Scientific -> Text
 containsMessage lo hi = case hi of
-  Nothing -> "expected at least " <> jsNumberText lo <> " matching " <> plural lo
+  Nothing -> "应至少有 " <> jsNumberText lo <> " 项符合模式"
   Just h
-    | lo == 0 -> "expected at most " <> jsNumberText h <> " matching " <> plural h
-    | otherwise -> "expected between " <> jsNumberText lo <> " and " <> jsNumberText h <> " matching items"
-  where
-    plural n = if n == 1 then "item" else "items"
+    | lo == 0 -> "应至多有 " <> jsNumberText h <> " 项符合模式"
+    | otherwise -> "符合模式的项数应在 " <> jsNumberText lo <> " 到 " <> jsNumberText h <> " 之间"
 
 walkUnion :: Env -> Text -> [Node] -> Value -> Text -> Bool -> State ExplainMemo [ValidationError]
 walkUnion env b branches v path exactlyOne
   | matches == 1 || (not exactlyOne && matches > 0) = pure []
-  | matches > 1 = pure [ValidationError path keyword "matches more than one alternative"]
+  | matches > 1 = pure [ValidationError path keyword "符合不止一个候选模式"]
   | Just (key, values) <- tagOf env b branches, Object o <- v =
       case KeyMap.lookup (Key.fromText key) o >>= (`elemIndex` values) of
-        Nothing -> pure [ValidationError (pointerAppend path key) keyword ("expected one of " <> listValues values)]
+        Nothing -> pure [ValidationError (pointerAppend path key) keyword ("应为以下值之一：" <> listValues values)]
         Just i -> walk env b (branches !! i) v path
   | otherwise = do
       -- 对象归咎于声明了它最多属性的分支（最可能是它要匹配的那个），其次是第一条错误最深的分支。
@@ -1012,7 +1018,7 @@ walkUnion env b branches v path exactlyOne
               Just ([], _) -> Just (errs, declared)
       pure case foldl pick Nothing candidates of
         Just (errs, _) -> errs
-        Nothing -> [ValidationError path keyword "matches no alternative"]
+        Nothing -> [ValidationError path keyword "不符合任何候选模式"]
   where
     matches = length (filter (\n -> passes env b n v) branches)
     keyword = if exactlyOne then "oneOf" else "anyOf"
@@ -1064,7 +1070,7 @@ walkUnevaluated env b node v path = do
         if Set.member k (annProps ann)
           then pure []
           else case nodeValue n of
-            Bool False -> pure [ValidationError at "unevaluatedProperties" "unknown field"]
+            Bool False -> pure [ValidationError at "unevaluatedProperties" "不允许此字段"]
             _ -> walk env b n x at
     _ -> pure []
   itemErrs <- case (v, childNode node "unevaluatedItems") of
@@ -1074,7 +1080,7 @@ walkUnevaluated env b node v path = do
         if Set.member i (annIndexes ann)
           then pure []
           else case nodeValue n of
-            Bool False -> pure [ValidationError at "unevaluatedItems" "unexpected item"]
+            Bool False -> pure [ValidationError at "unevaluatedItems" "不允许此项"]
             _ -> walk env b n x at
     _ -> pure []
   pure (propErrs ++ itemErrs)

@@ -610,7 +610,7 @@ argumentsTests =
         let (partial, s1) = appendArguments "[1,2" newToolCallArguments
         partial @?= KeyMap.empty
         let (_, s2) = appendArguments "]" s1
-        assertBool "错误说明参数必须是对象" (maybe False ("Tool arguments must be a JSON object" `T.isPrefixOf`) (toolArgumentsError (finishArguments s2)))
+        assertBool "错误说明参数必须是对象" (maybe False ("工具参数必须是 JSON 对象" `T.isPrefixOf`) (toolArgumentsError (finishArguments s2)))
     , testCase "用提供商的完整文本替换，返回缺的那一段" $ do
         let (_, s1) = appendArguments "{\"a\":\"x" newToolCallArguments
             (delta, arguments, s2) = replaceArguments "{\"a\":\"xyz\"}" s1

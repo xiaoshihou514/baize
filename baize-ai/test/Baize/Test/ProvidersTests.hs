@@ -938,7 +938,7 @@ wrapperTests =
         normalizeAzureBaseUrl "https://res.cognitiveservices.azure.com/openai/" @?= Right "https://res.cognitiveservices.azure.com/openai/v1"
         normalizeAzureBaseUrl "https://res.openai.azure.com/openai/v1/responses?api-version=x" @?= Right "https://res.openai.azure.com/openai/v1"
         normalizeAzureBaseUrl "https://proxy.example.com/custom/" @?= Right "https://proxy.example.com/custom"
-        normalizeAzureBaseUrl "not a url" @?= Left "Invalid Azure OpenAI base URL: not a url"
+        normalizeAzureBaseUrl "not a url" @?= Left "Azure OpenAI 的服务地址无效：not a url"
     , testCase "Azure：部署名映射，空项与不完整的项被跳过" do
         parseDeploymentNameMap " gpt-4o = prod-4o ,, bad, =x, gpt-5=d5=extra" @?= [("gpt-4o", "prod-4o"), ("gpt-5", "d5")]
         resolveDeploymentName "gpt-4o" (Just (Map.singleton "AZURE_OPENAI_DEPLOYMENT_NAME_MAP" "gpt-4o=prod-4o")) >>= (@?= "prod-4o")
@@ -960,7 +960,7 @@ wrapperTests =
         let model = (completionsModel "azure" "m") `withBaseUrl` ""
         result <- chatStreamSimple (azureStreams (recordingChat "a" calls)) model (normalizeContext userContext) simpleStreamOptions >>= streamResult
         amStopReason result @?= StopError
-        assertBool "错误消息" (maybe False ("Azure OpenAI base URL is required" `T.isPrefixOf`) (amErrorMessage result))
+        assertBool "错误消息" (maybe False ("必须设置 Azure OpenAI 的服务地址" `T.isPrefixOf`) (amErrorMessage result))
         readIORef calls >>= (@?= 0) . length
     ]
   where
@@ -1071,7 +1071,7 @@ radiusTests =
         radiusProvider defaultRadiusProviderOptions {rpoFetch = Just fetch} >>= setProvider models
         result <- refresh models defaultRefreshOptions {refreshProviders = Just ["radius"]}
         case Map.lookup "radius" (refreshErrors result) of
-          Just err -> assertBool (show err) ("Could not load Radius config from https://radius.pi.dev: 503: upstream down" `isInfixOf` show err)
+          Just err -> assertBool (show err) ("无法从 https://radius.pi.dev 加载 Radius 配置：503: upstream down" `isInfixOf` show err)
           Nothing -> assertFailure "应当报告错误"
     , testCase "配置的形状检查与网关地址规范化" do
         assertBool "缺 baseUrl" (isNothing (sanitizeRadiusGatewayConfig (json "{\"models\":[]}")))
@@ -1169,7 +1169,7 @@ collectionTests =
         setProvider models provider
         result <- completeSimple models (customModel "api-ghost" "mixed" "model-x") userContext simpleRequest
         amStopReason result @?= StopError
-        assertBool "错误消息" (maybe False ("no API implementation" `T.isInfixOf`) (amErrorMessage result))
+        assertBool "错误消息" (maybe False ("未实现接口" `T.isInfixOf`) (amErrorMessage result))
     , testCase "提供商解析出的 env 并入流选项，显式的选项逐项优先" do
         calls <- newIORef []
         let auth = ApiKeyOnly (ApiKeyAuth "Test" Nothing Nothing (\_ -> pure (Just (AuthResult emptyModelAuth {authApiKey = Just "provider-key"} (Just (Map.fromList [("PROVIDER_ONLY", "provider"), ("SHARED", "provider")])) Nothing))))
@@ -1184,7 +1184,7 @@ collectionTests =
     , testCase "至少要有一种操作的实现" do
         forM_ [NoChat, ChatByApi [] Map.empty] $ \chat -> do
           result <- tryModelsError (createProvider (createProviderOptions "empty" noAuth chat))
-          assertBool "应当拒绝" (maybe False ("at least one of \"api\", \"images\", or \"classifiers\"" `T.isInfixOf`) result)
+          assertBool "应当拒绝" (maybe False ("至少要实现 api、images、classifiers 三种接口之一" `T.isInfixOf`) result)
     , testCase "登记、替换与删除提供商" do
         models <- createModels defaultCreateModelsOptions
         first <- createProvider (createProviderOptions "p" noAuth (chatTable [someChatApi @'OpenAICompletions idleChat])) {cpName = Just "First"}
@@ -1250,7 +1250,7 @@ collectionTests =
         models <- createModels defaultCreateModelsOptions
         setProvider models provider
         rejected <- classify models (classifierModel "test" "text-only") classifierContext {ccImages = [ImageContent "aW1hZ2U=" "image/png"]} (plainRequest classifierOptions)
-        crErrorMessage rejected @?= Just "Model test/text-only does not accept image input"
+        crErrorMessage rejected @?= Just "模型「test/text-only」不接受图像输入"
         accepted <- classify models (classifierModel "test" "text-only") classifierContext (plainRequest classifierOptions)
         crStopReason accepted @?= ResultStop
         readIORef called >>= (@?= 1)
@@ -1258,10 +1258,10 @@ collectionTests =
         models <- createModels defaultCreateModelsOptions
         ghost <- generateImages models (imageModel "ghost" "m") (ImagesContext []) (plainRequest imagesOptions)
         aiStopReason ghost @?= ResultError
-        assertBool "未知提供商" (maybe False ("Unknown provider: ghost" `T.isInfixOf`) (aiErrorMessage ghost))
+        assertBool "未知提供商" (maybe False ("未知的提供商：ghost" `T.isInfixOf`) (aiErrorMessage ghost))
         createProvider (createProviderOptions "chat-only" noAuth (chatTable [someChatApi @'OpenAICompletions idleChat])) {cpModels = [AnyImage (imageModel "chat-only" "i")]} >>= setProvider models
         unsupported <- generateImages models (imageModel "chat-only" "i") (ImagesContext []) (plainRequest imagesOptions)
-        assertBool "不支持图像" (maybe False ("does not support image generation" `T.isInfixOf`) (aiErrorMessage unsupported))
+        assertBool "不支持图像" (maybe False ("不支持生成图像" `T.isInfixOf`) (aiErrorMessage unsupported))
     ]
   where
     chatTable table = ChatByApi table Map.empty

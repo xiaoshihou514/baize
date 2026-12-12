@@ -265,7 +265,7 @@ strictToolTests =
     "严格工具"
     [ testCase "不支持严格工具时，要求严格采样的工具让构造失败" do
         case buildParams (input (claudeModel "claude-sonnet-4-5" Nothing) (conversation [withSampling StrictRequire (pathTool "read")]) emptyExtra) of
-          Left message -> assertBool (T.unpack message) ("strict tools are unsupported" `T.isInfixOf` message)
+          Left message -> assertBool (T.unpack message) ("提供商不支持严格工具模式" `T.isInfixOf` message)
           Right _ -> assertFailure "期望构造失败"
     , testCase "支持严格工具时 prefer 的工具带 strict，并记下可以退回" do
         let model = claudeModel "claude-sonnet-4-5" (withCompat (\c -> c {anSupportsStrictTools = Just True}))
@@ -285,7 +285,7 @@ strictToolTests =
                 , toolConstrainedSampling = Just (JsonSchemaStrict StrictRequire)
                 }
         case buildParams (input model (conversation [counted]) emptyExtra) of
-          Left message -> assertBool (T.unpack message) ("requires JSON-schema constrained sampling" `T.isInfixOf` message)
+          Left message -> assertBool (T.unpack message) ("要求按 JSON Schema 约束采样" `T.isInfixOf` message)
           Right _ -> assertFailure "期望构造失败"
     , testCase "非严格工具的 input_schema 去掉根上的 anyOf" do
         let tool =

@@ -55,17 +55,17 @@ xaiOAuthWith runtime =
 
 requiredString :: JsonObject -> Text -> IO Text
 requiredString body field =
-  maybe (failWith ("Invalid xAI OAuth response field: " <> field)) pure (nonEmptyStringField field body)
+  maybe (failWith ("xAI OAuth 响应中的 " <> field <> " 字段无效")) pure (nonEmptyStringField field body)
 
 positiveNumber :: JsonObject -> Text -> IO Double
 positiveNumber body field =
-  maybe (failWith ("Invalid xAI OAuth response field: " <> field)) pure (positiveNumberField field body)
+  maybe (failWith ("xAI OAuth 响应中的 " <> field <> " 字段无效")) pure (positiveNumberField field body)
 
 -- 验证地址会在用户的浏览器里打开；强制它是 https 地址，免得恶意响应让 open 启动别的东西。
 validateVerificationUri :: Text -> IO Text
 validateVerificationUri raw = case parseUrl raw of
   Just url | urlScheme url == "https" -> pure (urlHref url)
-  _ -> failWith "Untrusted verification URI in xAI OAuth response"
+  _ -> failWith "xAI OAuth 响应中的验证地址不可信"
 
 -- 状态与响应体（不是对象时为空对象）。
 data XaiResponse = XaiResponse
@@ -84,7 +84,7 @@ postForm runtime url fields signal = do
     Nothing -> do
       aborted <- isAborted signal
       when aborted loginCancelled
-      failWith ("xAI OAuth returned invalid JSON (HTTP " <> T.pack (show (oauthStatus response)) <> ")")
+      failWith ("xAI OAuth 返回了无效的 JSON（HTTP " <> T.pack (show (oauthStatus response)) <> "）")
   pure XaiResponse {responseIsOk = responseOk response, responseStatus = oauthStatus response, responseBody = body}
 
 requestFailure :: Text -> XaiResponse -> Text
@@ -93,10 +93,10 @@ requestFailure action response =
       detail = T.intercalate ": " (catMaybes [presentText (stringField "error" body), presentText (stringField "error_description" body)])
    in "xAI OAuth "
         <> action
-        <> " failed (HTTP "
+        <> "失败（HTTP "
         <> T.pack (show (responseStatus response))
-        <> ")"
-        <> (if T.null detail then "" else ": " <> detail)
+        <> "）"
+        <> (if T.null detail then "" else "：" <> detail)
 
 data XaiDeviceCode = XaiDeviceCode
   { deviceCode :: Text
@@ -148,7 +148,7 @@ credentialsFromTokenResponse runtime body previousRefreshToken = do
 requestDeviceCode :: OAuthRuntime -> AbortSignal -> IO XaiDeviceCode
 requestDeviceCode runtime signal = do
   response <- postForm runtime xaiDeviceCodeUrl [("client_id", xaiClientId), ("scope", xaiScope), ("referrer", "pi")] signal
-  unless (responseIsOk response) (failWith (requestFailure "device authorization" response))
+  unless (responseIsOk response) (failWith (requestFailure "设备授权" response))
   parseDeviceCode (responseBody response)
 
 pollForTokens :: OAuthRuntime -> XaiDeviceCode -> AbortSignal -> IO OAuthCredential
@@ -175,10 +175,10 @@ pollForTokens runtime device signal =
             else pure $ case jsonLookup "error" (responseBody response) of
               Just (A.String "authorization_pending") -> PollPending
               Just (A.String "slow_down") -> PollSlowDown (numberField "interval" (responseBody response))
-              Just (A.String "access_denied") -> PollFailed "xAI device authorization was denied"
-              Just (A.String "authorization_denied") -> PollFailed "xAI device authorization was denied"
-              Just (A.String "expired_token") -> PollFailed "xAI device code expired"
-              _ -> PollFailed (requestFailure "device token polling" response)
+              Just (A.String "access_denied") -> PollFailed "xAI 设备授权被拒绝"
+              Just (A.String "authorization_denied") -> PollFailed "xAI 设备授权被拒绝"
+              Just (A.String "expired_token") -> PollFailed "xAI 设备码已过期"
+              _ -> PollFailed (requestFailure "设备令牌轮询" response)
       }
 
 loginXai :: OAuthRuntime -> ProviderAuthInteraction -> IO OAuthCredential
@@ -201,5 +201,5 @@ refreshXaiToken :: OAuthRuntime -> Text -> AbortSignal -> IO OAuthCredential
 refreshXaiToken runtime refresh signal = do
   response <-
     postForm runtime xaiTokenUrl [("grant_type", "refresh_token"), ("client_id", xaiClientId), ("refresh_token", refresh)] signal
-  unless (responseIsOk response) (failWith (requestFailure "token refresh" response))
+  unless (responseIsOk response) (failWith (requestFailure "令牌刷新" response))
   credentialsFromTokenResponse runtime (responseBody response) (Just refresh)

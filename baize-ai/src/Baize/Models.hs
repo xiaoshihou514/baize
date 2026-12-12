@@ -408,7 +408,7 @@ checkProviderAuth models provider credential signal = case credential of
     Just apiKey -> case apiKeyCheck apiKey of
       Just check ->
         check (AuthInput (mAuthContext models) (apiKeyCredentialOf credential) signal) `catch` \(e :: SomeException) ->
-          rethrowUnlessAborted e (modelsErrorWith ErrAuth ("API key auth check failed for provider " <> providerId provider) e)
+          rethrowUnlessAborted e (modelsErrorWith ErrAuth ("无法检查提供商「" <> providerId provider <> "」的 API 密钥认证配置") e)
       Nothing -> do
         resolution <- resolveProviderAuth (providerId provider) (providerAuth provider) (mCredentials models) (mAuthContext models) noOverrides {overrideSignal = Just signal}
         pure ((\result -> AuthCheck (resultSource result) ApiKeyType) <$> resolution)
@@ -508,9 +508,9 @@ login :: Models -> Text -> CredentialType -> AuthInteraction -> LoginOptions -> 
 login models providerId' kind interaction options = do
   let signal = maybe neverAborts id (interactionSignal interaction)
   throwIfAborted signal
-  provider <- getProvider models providerId' >>= maybe (throwIO (modelsError ErrProvider ("Unknown provider: " <> providerId'))) pure
+  provider <- getProvider models providerId' >>= maybe (throwIO (modelsError ErrProvider ("未知的提供商：" <> providerId'))) pure
   let providerInteraction = ProviderAuthInteraction signal (interactionPrompt interaction) (interactionNotify interaction)
-      unsupported = throwIO (modelsError ErrAuth (providerName provider <> " does not support " <> credentialTypeText kind <> " login"))
+      unsupported = throwIO (modelsError ErrAuth (providerName provider <> " 不支持以 " <> credentialTypeText kind <> " 类型登录"))
   credential <- case kind of
     OAuthType -> case providerOAuth (providerAuth provider) of
       Just oauth -> OAuthCredentialOf <$> raceAbort signal (oauthLogin oauth providerInteraction options)
@@ -521,7 +521,7 @@ login models providerId' kind interaction options = do
   _ <-
     watchAbort signal (csModify (mCredentials models) providerId' (\_ -> pure (Just credential)) neverAborts)
       `catch` \(e :: SomeException) ->
-        rethrowUnlessAborted e (modelsErrorWith ErrAuth ("Credential store modify failed for " <> providerId') e)
+        rethrowUnlessAborted e (modelsErrorWith ErrAuth ("无法更新提供商「" <> providerId' <> "」的已存凭据") e)
   pure credential
 
 -- | 删除一个提供商存储的凭据。
@@ -530,7 +530,7 @@ logout models providerId' signalOption = do
   let signal = maybe neverAborts id signalOption
   throwIfAborted signal
   csDelete (mCredentials models) providerId' signal `catch` \(e :: SomeException) ->
-    rethrowUnlessAborted e (modelsErrorWith ErrAuth ("Credential store delete failed for " <> providerId') e)
+    rethrowUnlessAborted e (modelsErrorWith ErrAuth ("无法删除提供商「" <> providerId' <> "」的已存凭据") e)
 
 -- 请求
 
@@ -548,7 +548,7 @@ plainRequest = ModelsRequest Nothing
 requireProvider :: IsModel m => Models -> m -> IO Provider
 requireProvider models model =
   getProvider models (modelInfoProvider model)
-    >>= maybe (throwIO (modelsError ErrProvider ("Unknown provider: " <> modelInfoProvider model))) pure
+    >>= maybe (throwIO (modelsError ErrProvider ("未知的提供商：" <> modelInfoProvider model))) pure
 
 -- 解析认证并把它并入请求选项。显式的请求选项逐字段优先；只属于集合的变换最后运行。
 -- 返回认证给出的 baseUrl 覆盖（如果有）与新的公共选项。
@@ -557,7 +557,7 @@ applyAuth models model sessionId transform options = do
   _ <- requireProvider models model
   resolution <-
     getAuthForModel models model noOverrides {overrideApiKey = prApiKey options, overrideEnv = prEnv options, overrideSignal = prSignal options}
-      >>= maybe (throwIO (modelsError ErrAuth ("Provider is not configured: " <> modelInfoProvider model))) pure
+      >>= maybe (throwIO (modelsError ErrAuth ("提供商尚未配置：" <> modelInfoProvider model))) pure
   let auth = resultAuth resolution
       baseUrl = maybe (modelInfoBaseUrl model) id (authBaseUrl auth)
       target = ClientIdentityTarget (modelInfoProvider model) baseUrl
@@ -588,7 +588,7 @@ withBaseUrl (Just baseUrl) model = mapModelFields (\fields -> fields {mfBaseUrl 
 requireChatApi :: KnownApi api => Provider -> Model api -> IO (ChatApi api)
 requireChatApi provider model =
   maybe
-    (throwIO (modelsError ErrStream ("Provider " <> providerId provider <> " has no API implementation for \"" <> modelApiText model <> "\"")))
+    (throwIO (modelsError ErrStream ("提供商「" <> providerId provider <> "」未实现接口「" <> modelApiText model <> "」")))
     pure
     (lookupChatApi (providerChat provider) model)
 
@@ -631,7 +631,7 @@ streamDeferred models model deferredHandle request = do
   observer <- observeModelRequest model (prTelemetry (deferredBase options)) Nothing True
   lazyStream (modelApiText model) (modelProviderOf model) (modelIdOf model) observer (prSignal (deferredBase options)) $ do
     provider <- requireProvider models model
-    fetcher <- maybe (throwIO (modelsError ErrProvider ("Provider " <> modelProviderOf model <> " does not support deferred responses"))) pure (providerFetchDeferred provider)
+    fetcher <- maybe (throwIO (modelsError ErrProvider ("提供商「" <> modelProviderOf model <> "」不支持延迟响应"))) pure (providerFetchDeferred provider)
     (baseUrl, base) <- applyAuth models model Nothing (transformHeaders request) (deferredBase options)
     runDeferredFetcher fetcher (withBaseUrl baseUrl model) deferredHandle options {deferredBase = base}
 
@@ -643,7 +643,7 @@ fetchDeferred models model deferredHandle request = streamDeferred models model 
 cancelDeferred :: KnownApi api => Models -> Model api -> DeferredHandle -> ModelsRequest DeferredFetchOptions -> IO ()
 cancelDeferred models model deferredHandle request = do
   provider <- requireProvider models model
-  canceller <- maybe (throwIO (modelsError ErrProvider ("Provider " <> modelProviderOf model <> " does not support deferred responses"))) pure (providerCancelDeferred provider)
+  canceller <- maybe (throwIO (modelsError ErrProvider ("提供商「" <> modelProviderOf model <> "」不支持延迟响应"))) pure (providerCancelDeferred provider)
   let options = providerRequest request
   (baseUrl, base) <- applyAuth models model Nothing (transformHeaders request) (deferredBase options)
   runDeferredCanceller canceller (withBaseUrl baseUrl model) deferredHandle options {deferredBase = base}
@@ -659,7 +659,7 @@ generateImages models model context request =
   where
     attempt = do
       provider <- requireProvider models model
-      implementation <- maybe (throwIO (modelsError ErrProvider ("Provider " <> imgProvider model <> " does not support image generation"))) pure (providerGenerateImages provider)
+      implementation <- maybe (throwIO (modelsError ErrProvider ("提供商「" <> imgProvider model <> "」不支持生成图像"))) pure (providerGenerateImages provider)
       let options = providerRequest request
       (baseUrl, base) <- applyAuth models model (imagesSessionId options) (transformHeaders request) (imagesBase options)
       generateImagesWith implementation model {imgBaseUrl = maybe (imgBaseUrl model) id baseUrl} context options {imagesBase = base}
@@ -673,9 +673,9 @@ classify models model context request =
   where
     attempt = do
       when (not (null (ccImages context)) && ImageModality `notElem` clfInput model) $
-        throwIO (modelsError ErrProvider ("Model " <> clfProvider model <> "/" <> clfId model <> " does not accept image input"))
+        throwIO (modelsError ErrProvider ("模型「" <> clfProvider model <> "/" <> clfId model <> "」不接受图像输入"))
       provider <- requireProvider models model
-      implementation <- maybe (throwIO (modelsError ErrProvider ("Provider " <> clfProvider model <> " does not support classification"))) pure (providerClassify provider)
+      implementation <- maybe (throwIO (modelsError ErrProvider ("提供商「" <> clfProvider model <> "」不支持分类"))) pure (providerClassify provider)
       let options = providerRequest request
       (baseUrl, base) <- applyAuth models model (classifierSessionId options) (transformHeaders request) (classifierBase options)
       classifyWith implementation model {clfBaseUrl = maybe (clfBaseUrl model) id baseUrl} context options {classifierBase = base}

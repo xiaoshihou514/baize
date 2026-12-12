@@ -307,7 +307,7 @@ sseTests =
         result <- runCodex (testHooks noWebSocket sleeps) gpt51Codex sayHello (withBase (\b -> b {prTimeoutMs = Just 10}) (codexOptions fetch tokenAccTest))
         readIORef calls >>= (@?= 1)
         amStopReason result @?= StopError
-        amErrorMessage result @?= Just "Codex SSE response headers timed out after 10ms"
+        amErrorMessage result @?= Just "Codex SSE 响应头在等待 10 毫秒后超时"
     , testCase "响应头到达之后取消会中止读取响应体" $ do
         let first =
               sseBody
@@ -328,7 +328,7 @@ sseTests =
                 StreamEnded outcome -> pure (reverse acc, outcome)
         (blocks, outcome) <- loop []
         case outcome of
-          StreamError ErrorAborted final -> amErrorMessage final @?= Just "Request was aborted"
+          StreamError ErrorAborted final -> amErrorMessage final @?= Just "请求已取消"
           _ -> assertFailure "期望以取消结束"
         [delta | BlockEvent {blockKind = TextDelta delta} <- blocks] @?= ["one"]
     , testCase "带会话时设置 session-id、x-client-request-id 与 prompt_cache_key" $ do
@@ -372,7 +372,7 @@ sseTests =
         http <- sseHttp helloSse
         sleeps <- newIORef []
         result <- runCodex (testHooks noWebSocket sleeps) gpt51Codex sayHello (codexOptions (httpFetch http) "not-a-jwt")
-        amErrorMessage result @?= Just "Failed to extract accountId from token"
+        amErrorMessage result @?= Just "无法从令牌中提取 accountId"
         readIORef (httpRequests http) >>= (@?= 0) . length
     ]
 
@@ -529,7 +529,7 @@ retryTests =
           sleeps <- newIORef []
           result <- runCodex (testHooks noWebSocket sleeps) gpt51Codex sayHello (withBase (\b -> b {prMaxRetries = Just 3, prMaxRetryDelayMs = Just 1000}) (codexOptions (httpFetch http) tokenAccTest))
           amStopReason result @?= StopError
-          amErrorMessage result @?= Just "Server requested 2s retry delay (max: 1s)"
+          amErrorMessage result @?= Just "服务端要求等待 2 秒后重试（重试延迟上限为 1 秒）"
           readIORef (httpRequests http) >>= (@?= 1) . length
     , testCase "没有重试请求头时按指数退避" $ do
         http <- fakeHttp $ \index _ ->
@@ -546,7 +546,7 @@ retryTests =
         http <- fakeHttp (\_ _ -> pure (429, [], ["{\"error\":{\"code\":\"usage_limit_reached\",\"plan_type\":\"PLUS\",\"message\":\"\"}}"], False))
         sleeps <- newIORef []
         result <- runCodex (testHooks noWebSocket sleeps) gpt51Codex sayHello (codexOptions (httpFetch http) tokenAccTest)
-        amErrorMessage result @?= Just "You have hit your ChatGPT usage limit (plus plan)."
+        amErrorMessage result @?= Just "已达到 ChatGPT 用量上限（plus 方案）。"
     ]
 
 -- WebSocket
@@ -659,7 +659,7 @@ webSocketTests =
             empty = normalizeContext (Context Nothing [] [])
         first <- runCodex hooks gpt51Codex empty options
         amStopReason first @?= StopError
-        amErrorMessage first @?= Just "Codex error: Responses websocket connection limit reached (60 minutes). Create a new websocket connection to continue."
+        amErrorMessage first @?= Just "Codex 错误：Responses websocket connection limit reached (60 minutes). Create a new websocket connection to continue."
         [thText block | AThinking block <- amContent first] @?= ["unfinished thinking"]
         second <- runCodex hooks gpt51Codex empty options
         amStopReason second @?= StopStop
@@ -689,7 +689,7 @@ webSocketTests =
             options = (codexOptions (httpFetch http) tokenAccTest) {streamTransport = Just TransportAuto}
         result <- runCodex (testHooks (fakeConnector server respond) sleeps) gpt51Codex sayHello (withBase (\b -> b {prTimeoutMs = Just 50}) options)
         amStopReason result @?= StopError
-        amErrorMessage result @?= Just "WebSocket idle timeout after 50ms"
+        amErrorMessage result @?= Just "WebSocket 空闲 50 毫秒后超时"
         readIORef (httpRequests http) >>= (@?= 0) . length
     , testCase "接近后端的连接寿命上限时开新的缓存连接" $ do
         server <- newFakeServer

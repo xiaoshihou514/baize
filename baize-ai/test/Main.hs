@@ -13,6 +13,7 @@ import qualified Baize.Test.MistralTests
 import qualified Baize.Test.OAuthTests
 import qualified Baize.Test.OpenAICodexTests
 import qualified Baize.Test.OpenAICompletionsTests
+import qualified Baize.Test.OpenAICompatibleTests
 import qualified Baize.Test.OpenAIResponsesTests
 import qualified Baize.Test.PiMessagesTests
 import qualified Baize.Test.ProvidersTests
@@ -35,6 +36,7 @@ main =
       , Baize.Test.OAuthTests.tests
       , Baize.Test.OpenAICodexTests.tests
       , Baize.Test.OpenAICompletionsTests.tests
+      , Baize.Test.OpenAICompatibleTests.tests
       , Baize.Test.OpenAIResponsesTests.tests
       , Baize.Test.PiMessagesTests.tests
       , Baize.Test.ProvidersTests.tests
