@@ -609,7 +609,7 @@ requestTests =
         body <- payloadOf sonnet45 (contextOf [assistant (modelIdOf sonnet45) [AText (TextContent "  " Nothing)] StopStop]) id
         arrayLength (key "messages" body) @?= 0
         (message, requests) <- run sonnet45 (contextOf [MUser (UserMessage (UserBlocks [UImage (ImageContent "AAAA" "image/bmp")]) 1)]) id [okStop]
-        (amStopReason message, amErrorMessage message, length requests) @?= (StopError, Just "Unknown image type: image/bmp", 0)
+        (amStopReason message, amErrorMessage message, length requests) @?= (StopError, Just "未知的图像类型：image/bmp", 0)
     , testCase "只在回放的输入里去掉空属性名" do
         let edits = A.toJSON [A.object [("oldText", "first"), ("newText", "updated first")], A.object [("oldText", "second"), ("newText", "updated second"), ("", "")]]
             messages =
@@ -822,7 +822,7 @@ responseTests =
         (stopped, _) <- run opus48 (userContext "hello") id [ok (events [start, stopWith "end_turn"])]
         (amStopReason stopped, amRawStopReason stopped, amErrorMessage stopped) @?= (StopStop, Just "end_turn", Nothing)
         (guarded, _) <- run opus48 (userContext "hello") id [ok (events [start, stopWith "guardrail_intervened"])]
-        (amStopReason guarded, amRawStopReason guarded, amErrorMessage guarded) @?= (StopError, Just "guardrail_intervened", Just "Provider stopped with: guardrail_intervened")
+        (amStopReason guarded, amRawStopReason guarded, amErrorMessage guarded) @?= (StopError, Just "guardrail_intervened", Just "提供商停止，原因：guardrail_intervened")
         (length', _) <- run opus48 (userContext "hello") id [ok (events [start, stopWith "model_context_window_exceeded"])]
         amStopReason length' @?= StopLength
     , testCase "流式工具参数保留空属性名" do

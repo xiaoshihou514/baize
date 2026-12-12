@@ -110,7 +110,7 @@ streamGoogleVertex model context options =
       fromEnv <- getProviderEnvValue "GOOGLE_CLOUD_LOCATION" (prEnv base)
       case nonEmpty (gvLocation extra) `orElse` fromEnv of
         Just location -> pure location
-        Nothing -> failWith "Vertex AI 需要地区。请设置 GOOGLE_CLOUD_LOCATION 或在选项中传入 location。"
+        Nothing -> failWith "Vertex AI 需要地区。请设置 GOOGLE_CLOUD_LOCATION，或在选项中传入 location。"
     orElse a b = maybe b Just a
 
 -- | 统一接口：推理等级换算成思考等级或词元预算，没有请求推理时关闭思考。

@@ -819,7 +819,7 @@ streamErrorTests =
         isRetryableAssistantError emptyGoogle @?= True
         blockedVertex <- vertexRun blockedVertexFetch
         amErrorMessage blockedVertex
-          @?= Just "Google Vertex 拦截了提示，原因：PROHIBITED_CONTENT\nBlocked by policy.\n安全评级：HARM_CATEGORY_SEXUALLY_EXPLICIT (HIGH)"
+          @?= Just "Google Vertex 拦截了提示，原因：PROHIBITED_CONTENT\nBlocked by policy\n安全评级：HARM_CATEGORY_SEXUALLY_EXPLICIT (HIGH)"
         isRetryableAssistantError blockedVertex @?= False
         emptyVertex <- vertexRun emptyFetch
         amErrorMessage emptyVertex @?= Just "Google Vertex 流结束时未收到停止原因，已收到 0 个数据块"

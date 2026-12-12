@@ -621,7 +621,7 @@ webSocketTests =
         readIORef (httpRequests http) >>= (@?= 1) . length
         stats <- getOpenAICodexWebSocketDebugStats "ws-connect-timeout"
         (statsWebsocketFailures <$> stats, statsSseFallbacks <$> stats, stats >>= statsWebsocketFallbackActive, stats >>= statsLastWebSocketError)
-          @?= (Just 1, Just 1, Just True, Just "WebSocket connect timeout after 50ms")
+          @?= (Just 1, Just 1, Just True, Just "WebSocket 连接在等待 50 毫秒后超时")
         map diagType (fromMaybe [] (amDiagnostics result)) @?= ["provider_transport_failure"]
     , testCase "输出开始之前到达连接上限时重连一次" $ do
         server <- newFakeServer

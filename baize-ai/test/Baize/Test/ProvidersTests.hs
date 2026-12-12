@@ -26,7 +26,7 @@ import Baize.Providers.QwenTokenPlanIndividual (qwenTokenPlanIndividualProvider)
 import Baize.Providers.QwenTokenPlanIndividualCn (qwenTokenPlanIndividualCnProvider)
 import Baize.Providers.RadiusConfig (getRadiusAllModelsFromConfig, getRadiusModelsFromConfig, normalizeRadiusGatewayUrl, sanitizeRadiusGatewayConfig)
 import Baize.Test.Support (RecordedRequest (..), fakeFetch)
-import Control.Exception (try)
+import Control.Exception (displayException, try)
 import Control.Monad (forM_, unless)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as Key
@@ -34,7 +34,7 @@ import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString.Lazy as BL
 import Data.Foldable (toList)
 import Data.IORef
-import Data.List (isInfixOf, sort)
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
@@ -1071,7 +1071,7 @@ radiusTests =
         radiusProvider defaultRadiusProviderOptions {rpoFetch = Just fetch} >>= setProvider models
         result <- refresh models defaultRefreshOptions {refreshProviders = Just ["radius"]}
         case Map.lookup "radius" (refreshErrors result) of
-          Just err -> assertBool (show err) ("无法从 https://radius.pi.dev 加载 Radius 配置：503: upstream down" `isInfixOf` show err)
+          Just err -> displayException err @?= "无法从 https://radius.pi.dev 加载 Radius 配置：503: upstream down"
           Nothing -> assertFailure "应当报告错误"
     , testCase "配置的形状检查与网关地址规范化" do
         assertBool "缺 baseUrl" (isNothing (sanitizeRadiusGatewayConfig (json "{\"models\":[]}")))

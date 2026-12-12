@@ -294,7 +294,7 @@ openRouterImagesTests =
         (fetch, calls) <- throwingFetch
         output <- generateImagesWith openRouterImagesApi fluxModel (promptOnly "Generate a dog") (imagesWith (requestWith fetch) {prSignal = Just signal})
         aiStopReason output @?= ResultAborted
-        aiErrorMessage output @?= Just "Request aborted"
+        aiErrorMessage output @?= Just "请求已取消"
         call <- singleCall calls
         (callSignal call == signal) @? "传输收到的不是调用方的信号"
     , testCase "HTTP 失败默认不重试；data 为空与缺少 media_type 都是错误" do
@@ -355,7 +355,7 @@ openRouterChatImagesTests =
         let model = chatImageModel "google/gemini-3.1-flash-image-preview" [ImageModality, TextModality] (costOf 0.015 0.03 0 0)
         output <- generateImagesWith openRouterChatImagesApi model (promptOnly "Generate a dog") (imagesWith (requestWith fetch) {prSignal = Just signal})
         aiStopReason output @?= ResultAborted
-        aiErrorMessage output @?= Just "Request aborted"
+        aiErrorMessage output @?= Just "请求已取消"
         call <- singleCall calls
         (callSignal call == signal) @? "传输收到的不是调用方的信号"
     , testCase "只出图的模型只请求 image 模态，没有选项时不发 image_config" do
